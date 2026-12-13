@@ -45,9 +45,18 @@ This also works for Google Workspace addresses on your own domain, unless the ad
 
 Gmail labels appear as folders. **Archive** is everything in All Mail that is not in Inbox, Sent or Drafts. Archiving a message, or moving it back to the inbox, keeps its labels.
 
-### Outlook.com and Hotmail
+### Outlook.com, Hotmail and Microsoft 365
 
-Not supported yet, because Microsoft requires OAuth sign-in.
+Microsoft no longer accepts passwords from mail apps. You sign in on Microsoft's own page instead, and cithiBox keeps an encrypted token. Microsoft only allows this for registered apps, so register your copy once:
+
+1. Open [App registrations](https://go.microsoft.com/fwlink/?linkid=2083908) and choose **New registration**. This needs an Azure account; the free one is enough.
+2. Name it cithiBox. Under **Supported account types** choose **Any Entra ID Tenant + Personal Microsoft accounts**.
+3. Under **Authentication**, add a redirect URI for **Mobile and desktop applications**. Enter the address cithiBox shows you, for example `http://localhost/cithiBox/oauth.html`. Microsoft only accepts `http://localhost` or `https`.
+4. Choose **Outlook** when adding the account in cithiBox, paste the **Application (client) ID**, and sign in.
+
+No client secret is needed. For Outlook.com and Hotmail, first turn on **Let devices and apps use IMAP** in Outlook.com, under Settings → Mail → Forwarding and IMAP.
+
+Microsoft does not let every mailbox send through other apps. If yours is refused, the account is added for reading only. Work and school accounts may also need their administrator's approval.
 
 ## Before you rely on it
 
@@ -100,6 +109,7 @@ Neither one connects to a mail server. Both need MySQL.
 | `src/Body.php` | Message text and attachments |
 | `src/Mailer.php` | Drafts and sending |
 | `src/Accounts.php` | Accounts and server detection |
+| `src/Microsoft.php` | Signing in to Outlook.com and Microsoft 365 |
 | `public/assets/js/mailview.js` | Showing untrusted HTML mail safely |
 | `public/assets/js/i18n.js` | Interface text |
 

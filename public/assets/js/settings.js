@@ -108,8 +108,13 @@ export function openAccountForm(acc = null, after) {
   const email = h('input', { type: 'email', value: acc?.email || '', required: true, autocomplete: 'off', disabled: editing, placeholder: 'name@yourdomain.com' });
   const pass = passwordInput({ autocomplete: 'off', required: !editing });
 
-  // Gmail: same form, other instructions. The server is known, the password is the hard part.
-  let gmail = false;
+  // Three kinds of mailbox, one form. For Gmail and Outlook the servers are known; signing in is the hard part.
+  const KINDS = {
+    webmail: { label: t('kind_webmail'), hint: 'name@yourdomain.com' },
+    gmail: { label: 'Gmail', hint: 'name@gmail.com', is: /@(gmail|googlemail)\.com$/i },
+    outlook: { label: 'Outlook', hint: 'name@outlook.com', is: /@(outlook|hotmail|live|msn)\.[a-z.]{2,6}$/i },
+  };
+  let kind = 'webmail';
   let picked = false; // chosen by hand, so typing must not switch it back
   let warned = false;
   const out = (href, label) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener noreferrer' }, label);
@@ -119,25 +124,47 @@ export function openAccountForm(acc = null, after) {
     h('li', null, t('gm_step3'))), h('small', null, t('gm_same')));
   const passField = field(t('acc_password'), pass, editing ? t('acc_password_keep') : null);
   const lead = h('p', { class: 'lead' }, t('acc_intro'));
-  const kinds = h('div', { class: 'seg', role: 'group', 'aria-label': t('acc_kind') }, [[false, t('kind_webmail')], [true, 'Gmail']].map(([g, label]) =>
-    h('button', { type: 'button', onclick: () => { picked = true; setGmail(g); email.focus(); } }, label)));
-  const setGmail = (on) => {
-    if (!editing && on !== gmail) {
-      detected = false;
+  const kinds = h('div', { class: 'seg', role: 'group', 'aria-label': t('acc_kind') }, Object.entries(KINDS).map(([k, { label }]) =>
+    h('button', { type: 'button', dataset: { kind: k }, onclick: () => { picked = true; setKind(k); email.focus(); } }, label)));
+
+  // Outlook: the first time, cithiBox itself has to be registered with Microsoft.
+  const redirect = new URL('oauth.html', location.href.split(/[?#]/)[0]).href;
+  const appId = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: '1a2b3c4d-1234-1234-1234-123456789abc', 'aria-label': 'Application (client) ID' });
+  let registering = false;
+  const ms = h('div', { class: 'steps', hidden: true });
+  const drawMs = (register) => {
+    registering = register;
+    ms.replaceChildren(...register ? [h('p', null, t('ms_intro')), h('ol', null,
+      h('li', null, t('ms_step1'), out('https://go.microsoft.com/fwlink/?linkid=2083908', t('ms_open'))),
+      h('li', null, t('ms_step2')),
+      h('li', null, t('ms_step3'), h('span', { class: 'copy' }, h('code', null, redirect), h('button', { type: 'button', class: 'btn', onclick: () => navigator.clipboard.writeText(redirect).then(() => toast(t('copied'), { ms: 1500 })) }, t('copy')))),
+      h('li', null, t('ms_step4'), h('span', { class: 'f' }, appId))), h('p', null, t('ms_imap'))]
+      : [...!editing || /^ms_/.test(acc.sync_error) ? [h('p', null, t('ms_note')), h('p', null, t('ms_imap'), out('https://outlook.live.com/mail/', t('ms_open_mail')))] : [],
+        editing ? h('button', { type: 'button', class: 'btn', onclick: () => microsoft() }, t('ms_again')) : h('button', { type: 'button', class: 'lnk', onclick: () => drawMs(true) }, t('ms_change'))]);
+  };
+
+  const label = () => (editing ? t('save') : t(kind === 'outlook' ? 'ms_signin' : 'acc_connect'));
+  const setKind = (k) => {
+    if (!editing && k !== kind) {      detected = false;
       srv.imap.host.value = srv.smtp.host.value = '';
     }
-    gmail = on;
-    steps.hidden = !on || (editing && !/^gmail_/.test(acc.sync_error));
-    lead.hidden = on;
-    adv.hidden = on && !editing;
-    passField.firstChild.textContent = on ? 'App Password' : t('acc_password');
-    email.placeholder = on ? 'name@gmail.com' : 'name@yourdomain.com';
-    [...kinds.children].forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === on)));
-  };
+    kind = k;
+    const outlook = k === 'outlook';
+    steps.hidden = k !== 'gmail' || (editing && !/^gmail_/.test(acc.sync_error));
+    ms.hidden = !outlook;
+    if (outlook) drawMs(!editing && !S.ms?.client_id);
+    lead.hidden = k !== 'webmail';
+    adv.hidden = outlook || (k === 'gmail' && !editing);
+    passField.hidden = outlook;
+    pass.input.required = !editing && !outlook;
+    passField.firstChild.textContent = k === 'gmail' ? 'App Password' : t('acc_password');
+    email.placeholder = KINDS[k].hint;
+    for (const b of kinds.children) b.setAttribute('aria-pressed', String(b.dataset.kind === k));
+    go1.textContent = label();  };
   email.addEventListener('input', () => {
-    const g = /@(gmail|googlemail)\.com$/i.test(email.value.trim());
+    const k = Object.keys(KINDS).find((x) => KINDS[x].is?.test(email.value.trim()));
     detected = warned = false;
-    if (g !== gmail && (g || !picked)) setGmail(g);
+    if ((k || 'webmail') !== kind && (k || !picked)) setKind(k || 'webmail');
   });
   pass.input.addEventListener('input', () => { warned = false; });
 
@@ -159,7 +186,9 @@ export function openAccountForm(acc = null, after) {
   const sig = h('div', { class: 'sigbox', contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('acc_signature'), innerHTML: cleanForEditor(acc?.signature || ''), onpaste: (e) => { const x = e.clipboardData.getData('text/html'); if (x) { e.preventDefault(); document.execCommand('insertHTML', false, cleanForEditor(x)); } } });
   const err = h('p', { class: 'formerr', role: 'alert', hidden: true });
   const skip = h('button', { type: 'button', class: 'lnk', hidden: true, onclick: () => submit(true) }, t('acc_skip_smtp'));
-  const go1 = h('button', { class: 'btn primary' }, editing ? t('save') : t('acc_connect'));
+  const go1 = h('button', { class: 'btn primary' }, label());
+  let stopWaiting = () => {};
+  const restart = h('button', { type: 'button', class: 'lnk', hidden: true, onclick: () => stopWaiting() }, t('ms_restart'));
 
   let detected = false;
   const fillServers = (f) => { for (const p of ['imap', 'smtp']) for (const k of ['host', 'port', 'secure']) srv[p][k].value = f[`${p}_${k}`]; };
@@ -170,22 +199,64 @@ export function openAccountForm(acc = null, after) {
     if (/^(imap|smtp|server)_/.test(e.key || '') && e.key !== 'imap_auth') adv.open = true;
     err.scrollIntoView({ block: 'center' });
   };
-  const working = (label) => { go1.disabled = !!label; go1.textContent = label || (editing ? t('save') : t('acc_connect')); form.classList.toggle('busy', !!label); };
+  const working = (text) => { go1.disabled = !!text; go1.textContent = text || label(); form.classList.toggle('busy', !!text); };
+  const done = async (account) => {
+    d.close();
+    if (account.warning) toast(t('ms_readonly', { e: account.email }), { error: true, ms: 12000 });
+    else toast(editing ? t('saved_ok') : t('acc_added', { e: account.email }));
+    await refresh();
+    syncAll({ force: true });
+    after?.();
+  };
 
+  /** Opens Microsoft's sign-in window and waits for public/oauth.html to report back. */
+  async function microsoft() {
+    err.hidden = true;
+    const to = registering ? redirect : S.ms.redirect;
+    if (new URL(to).origin !== location.origin) return fail({ key: 'ms_origin', detail: to.replace(/oauth\.html$/, '') });
+    const win = window.open('', 'cithibox-ms', 'popup,width=520,height=700'); // now, while the click still counts
+    if (!win) return fail({ key: 'ms_popup' });
+    try {
+      if (registering) {
+        S.ms = (await post('ms_setup', { client_id: appId.value, redirect })).ms;
+        drawMs(false);
+      }
+      const { url, state } = await post('ms_start', { email: email.value.trim() });
+      win.location = url;
+      working(t('ms_waiting'));
+      restart.hidden = false;
+      const channel = new BroadcastChannel('cithibox-ms');
+      const r = await new Promise((ok) => { stopWaiting = () => ok(null); channel.onmessage = (e) => { if (e.data.state === state) ok(e.data); }; });
+      channel.close();
+      if (!r) return win.close();
+      if (r.error) throw { key: r.error === 'access_denied' ? 'ms_cancelled' : 'ms_error', detail: r.error_description || r.error };
+      restart.hidden = true;
+      working(t('acc_testing'));
+      await done((await post('ms_finish', { code: r.code, state, name: name.value.trim(), id: acc?.id })).account);
+    } catch (e) {
+      win.close();
+      fail(e);
+    } finally {
+      restart.hidden = true;
+      working('');
+    }
+  }
   async function submit(skipSmtp = false) {
+    if (kind === 'outlook' && !editing) return microsoft();
     err.hidden = skip.hidden = true;
     try {
       if (!editing && !detected && !srv.imap.host.value.trim()) {
         working(t('acc_finding'));
-        const f = await post('detect', { email: email.value.trim(), gmail });
+        const f = await post('detect', { email: email.value.trim(), gmail: kind === 'gmail' });
+        if (f.microsoft) { setKind('outlook'); return; } // own domain at Microsoft: show how to sign in there
         fillServers(f);
         detected = true;
         // Never send the password to a server we could not verify without asking first.
         if (f.not_found) return fail({ key: 'server_notfound' });
         if (f.cert_problem) return fail({ key: 'imap_cert' });
-        if (!gmail && f.imap_host === 'imap.gmail.com') { setGmail(true); fillServers(f); detected = true; }
+        if (kind !== 'gmail' && f.imap_host === 'imap.gmail.com') { setKind('gmail'); fillServers(f); detected = true; }
       }
-      if (gmail && !editing && !warned && !/^[a-z]{16}$/i.test(pass.input.value.replace(/\s+/g, ''))) {
+      if (kind === 'gmail' && !editing && !warned && !/^[a-z]{16}$/i.test(pass.input.value.replace(/\s+/g, ''))) {
         warned = true;
         return fail({ key: 'gmail_app_password' });
       }
@@ -193,12 +264,7 @@ export function openAccountForm(acc = null, after) {
       const body = { name: name.value.trim(), email: email.value.trim(), password: pass.input.value, username: user.value.trim(), verify_cert: !insecure.checked, signature: cleanForEditor(sig.innerHTML), skip_smtp: skipSmtp };
       if (editing) Object.assign(body, { id: acc.id, color: color.value });
       for (const p of ['imap', 'smtp']) for (const k of ['host', 'port', 'secure']) body[`${p}_${k}`] = srv[p][k].value;
-      const { account } = await post('account', body);
-      d.close();
-      toast(editing ? t('saved_ok') : t('acc_added', { e: account.email }));
-      await refresh();
-      syncAll({ force: true });
-      after?.();
+      await done((await post('account', body)).account);
     } catch (e) {
       fail(e);
     } finally {
@@ -208,11 +274,11 @@ export function openAccountForm(acc = null, after) {
 
   const form = h('form', { class: 'accform', onsubmit: (e) => { e.preventDefault(); submit(); } },
     !editing && kinds, !editing && lead,
-    field(t('acc_email'), email), steps, passField, field(t('acc_name'), name),
+    field(t('acc_email'), email), steps, ms, passField, field(t('acc_name'), name),
     editing && h('div', { class: 'f' }, h('span', null, t('acc_signature')), sig), editing && field(t('acc_color'), color),
-    err, adv, h('div', { class: 'btns stick' }, skip, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, t('cancel')), go1));
-  const d = modal(t(editing ? 'acc_edit_title' : 'acc_add_title'), form);
-  setGmail(acc?.imap_host === 'imap.gmail.com');
+    err, adv, h('div', { class: 'btns stick' }, skip, restart, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, t('cancel')), go1));
+  const d = modal(t(editing ? 'acc_edit_title' : 'acc_add_title'), form, { onclose: () => stopWaiting() });
+  setKind(acc?.auth === 'microsoft' ? 'outlook' : acc?.imap_host === 'imap.gmail.com' ? 'gmail' : 'webmail');
   (editing ? name : email).focus();
 }
 

@@ -18,9 +18,6 @@ final class Accounts
         'zoho.com' => ['imap.zoho.com', 'smtp.zoho.com'],
     ];
 
-    /** Microsoft switched off password sign-in for IMAP; these need OAuth. */
-    private const NEEDS_OAUTH = ['outlook.com', 'hotmail.com', 'live.com', 'msn.com'];
-
     public static function get(int $id): array
     {
         return Db::one('SELECT * FROM accounts WHERE id=?', [$id]) ?? throw new AppError('account_missing', '', 404);
@@ -50,9 +47,6 @@ final class Accounts
         if ($gmail) {
             $domain = 'gmail.com';
         }
-        if (in_array($domain, self::NEEDS_OAUTH, true)) {
-            throw new AppError('needs_oauth', $domain);
-        }
         if ($p = self::PROVIDERS[$domain] ?? null) {
             return self::settings($p[0], 993, 'ssl', $p[1], $p[2] ?? 465, $p[3] ?? 'ssl');
         }
@@ -61,6 +55,10 @@ final class Accounts
         usort($mx, fn($a, $b) => $a['pri'] <=> $b['pri']);
         if (preg_match('/(^|\.)google(mail)?\.com$/i', $mx[0]['target'] ?? '')) {
             return self::detect($email, true); // Google Workspace: own domain, Gmail's servers
+        }
+
+        if ($ms = Microsoft::hosts($domain, $mx)) {
+            return ['microsoft' => true] + Microsoft::servers($ms === 'personal');
         }
 
         $hosts = [];
@@ -164,8 +162,11 @@ final class Accounts
         return ['cert', array_slice(array_values($names), 0, 8)];
     }
 
-    /** Checks both servers, then stores the account. */
-    public static function save(array $in, ?int $id = null): array
+    /**
+     * Checks both servers, then stores the account.
+     * $ms: tokens from a Microsoft sign-in, which take the place of a password.
+     */
+    public static function save(array $in, ?int $id = null, ?string $ms = null): array
     {
         $old = $id ? self::get($id) : null;
         $email = strtolower(trim((string) ($in['email'] ?? $old['email'] ?? '')));
@@ -175,7 +176,8 @@ final class Accounts
         if (Db::val('SELECT 1 FROM accounts WHERE email=? AND id<>?', [$email, (int) $id])) {
             throw new AppError('account_exists', $email);
         }
-        $pass = (string) ($in['password'] ?? '');
+        $auth = $ms !== null ? 'microsoft' : ($old['auth'] ?? 'password');
+        $pass = $ms ?? ($auth === 'password' ? (string) ($in['password'] ?? '') : '');
         if ($pass === '') {
             $pass = $old ? Crypto::decrypt($old['password_enc']) : throw new AppError('password_needed');
         }
@@ -183,8 +185,14 @@ final class Accounts
             'email' => $email,
             'name' => trim((string) ($in['name'] ?? $old['name'] ?? '')),
             'username' => trim((string) ($in['username'] ?? $old['username'] ?? '')) ?: $email,
+            'auth' => $auth,
             'verify_cert' => (int) (bool) ($in['verify_cert'] ?? $old['verify_cert'] ?? true),
         ];
+        if ($auth === 'microsoft' && $ms === null) {
+            $in = array_intersect_key($in, ['color' => 1, 'signature' => 1]); // the rest is Microsoft's to say
+            $row['username'] = $old['username'];
+            $row['verify_cert'] = $old['verify_cert'];
+        }
         foreach (['imap', 'smtp'] as $p) {
             $row["{$p}_host"] = strtolower(trim((string) ($in["{$p}_host"] ?? $old["{$p}_host"] ?? '')));
             $row["{$p}_port"] = (int) ($in["{$p}_port"] ?? $old["{$p}_port"] ?? 0);
@@ -207,16 +215,24 @@ final class Accounts
             $pass = $bare; // Google shows App Passwords in four groups; the spaces are only for reading
         }
 
-        $touched = !$old || ($in['password'] ?? '') !== '' || array_filter(
+        $warning = null;
+        $touched = !$old || $ms !== null || ($in['password'] ?? '') !== '' || array_filter(
             ['username', 'verify_cert', 'imap_host', 'imap_port', 'imap_secure', 'smtp_host', 'smtp_port', 'smtp_secure'],
             fn($k) => (string) $row[$k] !== (string) $old[$k]
         );
         if ($touched) {
-            Sync::close(Imap::open($row['imap_host'], $row['imap_port'], $row['imap_secure'], $row['username'], $pass, (bool) $row['verify_cert']));
-            if (empty($in['skip_smtp'])) {
-                self::testSmtp($row, $pass);
-            }
             $row['password_enc'] = Crypto::encrypt($pass);
+            Sync::close(Imap::forAccount($row));
+            if (empty($in['skip_smtp'])) {
+                try {
+                    self::testSmtp($row);
+                } catch (AppError $e) {
+                    if ($ms === null) {
+                        throw $e;
+                    }
+                    $warning = $e->key; // the sign-in cannot be replayed, so keep the account for reading
+                }
+            }
             $row['sync_error'] = '';
         }
 
@@ -232,7 +248,7 @@ final class Accounts
         } else {
             $id = Db::insert('accounts', $row + ['created_at' => time(), 'position' => (int) Db::val('SELECT COALESCE(MAX(position),0)+1 FROM accounts')]);
         }
-        return self::publicView(self::get($id));
+        return self::publicView(self::get($id)) + ($warning ? ['warning' => $warning] : []);
     }
 
     /** Forgets the account here. Nothing on the mail server is touched. */
@@ -243,7 +259,7 @@ final class Accounts
     }
 
     /** A PHPMailer wired to the account's outgoing server. */
-    public static function smtp(array $acc, ?string $pass = null): PHPMailer
+    public static function smtp(array $acc): PHPMailer
     {
         $m = new PHPMailer(true);
         $m->isSMTP();
@@ -257,7 +273,21 @@ final class Accounts
         $m->SMTPAutoTLS = $acc['smtp_secure'] !== 'none';
         $m->SMTPAuth = true;
         $m->Username = $acc['username'];
-        $m->Password = $pass ?? Crypto::decrypt($acc['password_enc']);
+        if ($acc['auth'] === 'microsoft') {
+            $m->AuthType = 'XOAUTH2';
+            $m->setOAuth(new class($acc) implements \PHPMailer\PHPMailer\OAuthTokenProvider {
+                public function __construct(private array $acc)
+                {
+                }
+
+                public function getOauth64(): string
+                {
+                    return (new \Horde_Imap_Client_Password_Xoauth2($this->acc['username'], Microsoft::token($this->acc)))->getPassword();
+                }
+            });
+        } else {
+            $m->Password = Crypto::decrypt($acc['password_enc']);
+        }
         $m->Timeout = 25;
         $m->SMTPOptions = ['ssl' => Imap::tlsOptions($acc['smtp_host'], (bool) $acc['verify_cert'])];
         $m->Hostname = substr(strrchr($acc['email'], '@'), 1);
@@ -267,12 +297,12 @@ final class Accounts
         return $m;
     }
 
-    private static function testSmtp(array $row, string $pass): void
+    private static function testSmtp(array $row): void
     {
         if (Mailer::$deliver) {
             return; // tests never reach a real server
         }
-        $m = self::smtp($row, $pass);
+        $m = self::smtp($row);
         try {
             $m->smtpConnect();
             $m->smtpClose();
@@ -283,10 +313,16 @@ final class Accounts
 
     public static function smtpError(\Throwable $e, PHPMailer $m): AppError
     {
+        for ($p = $e->getPrevious(); $p; $p = $p->getPrevious()) {
+            if ($p instanceof AppError) {
+                return $p; // the token could not be renewed
+            }
+        }
         $err = $m->getSMTPInstance()->getError();
         $detail = trim(strip_tags($e->getMessage()) . ' ' . ($err['detail'] ?? '') . ' ' . ($err['smtp_code'] ?? ''));
         error_log("SMTP: $detail");
         return new AppError(match (true) {
+            str_contains($detail, 'SmtpClientAuthentication is disabled') => 'ms_smtp_off',
             (bool) preg_match('/authenticat/i', $detail) => 'smtp_auth',
             (bool) preg_match('/certificate/i', $detail) => 'smtp_cert',
             (bool) preg_match('/connect/i', $detail) => 'smtp_connect',

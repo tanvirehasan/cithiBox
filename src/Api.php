@@ -28,7 +28,7 @@ final class Api
                 throw new AppError('auth', '', 401);
             }
             $in = $_SERVER['REQUEST_METHOD'] === 'POST' ? (json_decode((string) file_get_contents('php://input'), true) ?: []) : $_GET;
-            if (!in_array($a, ['setup', 'login', 'logout', 'password'], true)) {
+            if (!in_array($a, ['setup', 'login', 'logout', 'password', 'ms_start', 'ms_finish'], true)) {
                 session_write_close(); // otherwise a long sync would block every other request
             }
             set_time_limit(180);
@@ -70,6 +70,12 @@ final class Api
                 return Accounts::detect(strtolower(trim((string) ($in['email'] ?? ''))), !empty($in['gmail']));
             case 'account':
                 return ['account' => Accounts::save($in, $id ?: null)];
+            case 'ms_setup':
+                return ['ms' => Microsoft::configure((string) ($in['client_id'] ?? ''), (string) ($in['redirect'] ?? ''))];
+            case 'ms_start':
+                return Microsoft::start(strtolower(trim((string) ($in['email'] ?? ''))));
+            case 'ms_finish':
+                return ['account' => Microsoft::finish($in, $id ?: null)];
             case 'account_delete':
                 Accounts::delete($id);
                 return ['ok' => true];
@@ -137,6 +143,7 @@ final class Api
             'csrf' => Auth::csrf(),
             'settings' => $ok ? Settings::user() : ['lang' => Settings::user()['lang']],
             'accounts' => $ok ? Messages::state() : [],
+            'ms' => $ok ? Microsoft::app() : null,
             'max_mb' => (int) config('max_attachment_mb', 25),
         ];
     }

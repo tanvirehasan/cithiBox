@@ -302,6 +302,12 @@ input[type=checkbox]{accent-color:var(--green);width:17px;height:17px;flex:none}
 .steps small{color:var(--soft)}
 .steps .btn{display:flex;width:max-content;margin-top:6px;background:var(--card)}
 .steps .btn:hover{background:var(--tint)}
+.steps .lnk{justify-self:start}
+.copy{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.copy code{padding:8px 12px;border-radius:8px;background:var(--card);overflow-wrap:anywhere;font-size:13px}
+.copy .btn{margin:0}
+.steps .f{margin-top:6px}
+.oauth{padding:12vh 24px;text-align:center}
 .note{font-size:14px}
 .f{display:grid;gap:5px}
 .f>span:first-child:not(.pw){font-weight:600;font-size:14px}

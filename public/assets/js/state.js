@@ -8,6 +8,7 @@ export const S = {
   csrf: boot.csrf,
   settings: boot.settings,
   accounts: boot.accounts,
+  ms: boot.ms,         // our registration with Microsoft
   maxMb: boot.max_mb,
   route: null,
   list: null,       // last list response
@@ -16,7 +17,7 @@ export const S = {
 };
 
 export function adopt(b) {
-  Object.assign(S, { setup: b.setup, auth: b.auth, csrf: b.csrf, settings: b.settings, accounts: b.accounts, maxMb: b.max_mb });
+  Object.assign(S, { setup: b.setup, auth: b.auth, csrf: b.csrf, settings: b.settings, accounts: b.accounts, ms: b.ms, maxMb: b.max_mb });
 }
 
 export const account = (id) => S.accounts.find((a) => a.id === +id);

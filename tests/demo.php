@@ -40,6 +40,7 @@ $open = function (string $user) use ($dir): \FakeImap {
         } else {
             $live[$user] = match (true) {
                 str_ends_with($user, '@gmail.com') => \cb_mailbox_gmail($user),
+                str_ends_with($user, '@outlook.com') => \cb_mailbox_outlook($user),
                 str_starts_with($user, 'info') => \cb_mailbox_info(),
                 default => \cb_mailbox(),
             };
@@ -49,6 +50,7 @@ $open = function (string $user) use ($dir): \FakeImap {
     return $live[$user];
 };
 Imap::$connector = $open;
+Microsoft::$http = \cb_microsoft(...);
 Mailer::$deliver = function ($m) {
     foreach ($m->getAllRecipientAddresses() as $to => $_) {
         if (str_contains((string) $to, 'fail@')) {

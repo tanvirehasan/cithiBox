@@ -18,10 +18,11 @@ final class Imap
 
     public static function forAccount(array $acc): Socket
     {
-        return self::open($acc['imap_host'], (int) $acc['imap_port'], $acc['imap_secure'], $acc['username'], Crypto::decrypt($acc['password_enc']), (bool) $acc['verify_cert']);
+        $ms = $acc['auth'] === 'microsoft';
+        return self::open($acc['imap_host'], (int) $acc['imap_port'], $acc['imap_secure'], $acc['username'], $ms ? 'token' : Crypto::decrypt($acc['password_enc']), (bool) $acc['verify_cert'], $ms ? Microsoft::token($acc) : null);
     }
 
-    public static function open(string $host, int $port, string $secure, string $user, string $pass, bool $verify): Socket
+    public static function open(string $host, int $port, string $secure, string $user, string $pass, bool $verify, ?string $token = null): Socket
     {
         if (self::$connector) {
             return (self::$connector)($user);
@@ -36,6 +37,9 @@ final class Imap
             // The library defaults to not checking certificates, so say it explicitly.
             'context' => ['ssl' => self::tlsOptions($host, $verify)],
         ];
+        if ($token !== null) {
+            $params['xoauth2_token'] = new \Horde_Imap_Client_Password_Xoauth2($user, $token);
+        }
         if (config('imap_debug')) {
             $params['debug'] = CB_STORAGE . '/logs/imap.log';
         }
@@ -43,6 +47,9 @@ final class Imap
         try {
             self::guard(fn() => $c->login());
         } catch (AppError $e) {
+            if ($e->key === 'imap_auth' && $token !== null) {
+                throw new AppError('ms_imap_off', '', 502); // Microsoft just issued the token, so it is the mailbox that is shut
+            }
             if ($e->key === 'imap_auth' && $host === self::GMAIL) {
                 // Google explains itself in an alert: "Application-specific password required" and the like.
                 $why = (string) ($c->alerts_ob->getLast()->alert ?? '');
@@ -90,6 +97,7 @@ final class Imap
             error_log('IMAP: ' . $detail);
             throw new AppError(match (true) {
                 (bool) preg_match('/certificate|peer_name|CN=/i', $detail) => 'imap_cert',
+                str_contains($detail, 'authenticated but not connected') => 'ms_imap_off',
                 in_array($e->getCode(), [HEx::LOGIN_AUTHENTICATIONFAILED, HEx::LOGIN_AUTHORIZATIONFAILED, HEx::LOGIN_EXPIRED, HEx::LOGIN_NOAUTHMETHOD], true) => 'imap_auth',
                 $e->getCode() === HEx::LOGIN_TLSFAILURE => 'imap_cert',
                 in_array($e->getCode(), [HEx::SERVER_CONNECT, HEx::SERVER_READERROR, HEx::SERVER_READTIMEOUT, HEx::SERVER_WRITEERROR, HEx::DISCONNECT, HEx::LOGIN_UNAVAILABLE], true) => 'imap_connect',

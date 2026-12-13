@@ -122,3 +122,31 @@ function cb_mailbox_gmail(string $me = 'demo@gmail.com'): FakeGmail
     $put(['[Gmail]/Spam'], 86400, 'Prize Desk', 'win@spam.test', 'Claim your prize', 'Click here.');
     return $c;
 }
+/** Outlook.com lists its calendar and the like next to the mail folders. */
+function cb_mailbox_outlook(string $me = 'demo@outlook.com'): FakeImap
+{
+    $c = new FakeImap();
+    foreach (['INBOX' => '', 'Archive' => '', 'Calendar' => '', 'Calendar.Birthdays' => '', 'Contacts' => '', 'Deleted' => '\\Trash', 'Drafts' => '\\Drafts', 'Junk' => '\\Junk', 'Notes' => '', 'Outbox' => '', 'Receipts' => '', 'Sent' => '\\Sent', 'Tasks' => ''] as $name => $attr) {
+        $c->createMailbox($name, ['attr' => $attr ? [$attr] : []]);
+    }
+    cb_put($c, 'INBOX', 1800, ['From' => cb_addr('Sadia Karim', 'sadia@karim.test'), 'To' => $me, 'Subject' => 'Photos from the trip'], 'I have put them all in one folder.');
+    cb_put($c, 'Receipts', 5 * 86400, ['From' => cb_addr('Book Shop', 'orders@books.test'), 'To' => $me, 'Subject' => 'Your receipt'], 'Two books, BDT 940.', ['\\Seen']);
+    cb_put($c, 'Calendar', 3600, ['From' => cb_addr('Calendar', $me), 'To' => $me, 'Subject' => 'Dentist'], 'Not a mail.');
+    return $c;
+}
+
+/** Stands in for Microsoft's token endpoint. The "code" is simply the address that signs in. */
+function cb_microsoft(string $url, array $form): string
+{
+    if ($form['grant_type'] === 'refresh_token') {
+        return $form['refresh_token'] === 'revoked'
+            ? '{"error":"invalid_grant","error_description":"AADSTS70000: The grant is revoked. Trace ID: 1"}'
+            : json_encode(['access_token' => 'renewed', 'refresh_token' => 'refresh-2', 'expires_in' => 3600]);
+    }
+    if ($form['code'] === 'web') {
+        return '{"error":"invalid_client","error_description":"AADSTS7000218: The request body must contain client_secret. Trace ID: 1"}';
+    }
+    $personal = !str_ends_with($form['code'], '.test');
+    $claims = ['preferred_username' => $form['code'], 'email' => $form['code'], 'name' => 'Tanvir', 'tid' => $personal ? '9188040d-6c67-4c5b-b112-36a304b66dad' : 'some-company'];
+    return json_encode(['access_token' => 'first', 'refresh_token' => 'refresh-1', 'expires_in' => 3600, 'id_token' => 'x.' . rtrim(strtr(base64_encode(json_encode($claims)), '+/', '-_'), '=') . '.x']);
+}

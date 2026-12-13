@@ -291,10 +291,10 @@ final class Mailer
         $imap = null;
         try {
             $imap = Imap::forAccount($acc);
-            if (!str_ends_with($acc['smtp_host'], '.gmail.com')) {
+            if (!preg_match('/\.(gmail|outlook|office365)\.com$/', $acc['smtp_host'])) {
                 self::append($imap, $acc, 'sent', self::ownCopy($m), ['\\seen']);
             } elseif ($sent = (int) Db::val("SELECT id FROM folders WHERE account_id=? AND role='sent'", [$acc['id']])) {
-                Imap::guard(fn() => Sync::quick($imap, $acc, $sent)); // Gmail files its own copy; fetch that one
+                Imap::guard(fn() => Sync::quick($imap, $acc, $sent)); // Google and Microsoft file a copy themselves; fetch that one
             }
             if ($d = (int) ($in['draft'] ?? 0)) {
                 self::dropDraft($imap, $acc, $d);

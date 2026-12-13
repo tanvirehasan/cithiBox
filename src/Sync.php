@@ -25,6 +25,9 @@ final class Sync
     /** Folders the server fills with copies of mail that lives elsewhere. Gmail's All Mail is the exception, see folders(). */
     private const VIRTUAL = ['all', 'flagged', 'important'];
 
+    /** Exchange also lists folders that hold no mail. Their names are reserved, so a mail folder cannot be called this. */
+    private const NOT_MAIL = ['Calendar', 'Contacts', 'Journal', 'Notes', 'Outbox', 'Sync Issues', 'Tasks'];
+
     /**
      * Runs for roughly $budget seconds and reports whether anything is left.
      * @return array{done:bool,changed:bool,pending:int,total:int,new:array}
@@ -112,6 +115,7 @@ final class Sync
     {
         $rows = [];
         $gmail = Imap::isGmail($imap);
+        $exchange = Db::val('SELECT imap_host FROM accounts WHERE id=?', [$accountId]) === Microsoft::IMAP;
         foreach ($imap->listMailboxes('*', H::MBOX_ALL, ['attributes' => true, 'special_use' => true]) as $path => $info) {
             $path = (string) $path;
             $attr = array_map('strtolower', $info['attributes'] ?? []);
@@ -134,7 +138,7 @@ final class Sync
                 'role' => $role ?? ($gmail ? null : self::guessRole(end($parts))), // a label named "Trash" is just a label
                 'name' => self::label($parts),
                 'delimiter' => $delim,
-                'selectable' => (int) (!in_array('\\noselect', $attr, true) && !in_array($role, self::VIRTUAL, true)),
+                'selectable' => (int) (!in_array('\\noselect', $attr, true) && !in_array($role, self::VIRTUAL, true) && !($exchange && in_array($parts[0], self::NOT_MAIL, true))),
             ];
         }
         // One folder per role: what the server declares beats what the name suggests.

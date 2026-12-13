@@ -5,7 +5,7 @@ namespace CithiBox;
 
 final class Schema
 {
-    private const VERSION = 1;
+    private const VERSION = 2;
 
     public static function ensure(): void
     {
@@ -20,7 +20,21 @@ final class Schema
         foreach (self::tables() as $sql) {
             Db::pdo()->exec($sql);
         }
+        if ($v === 1) {
+            self::addColumn("ALTER TABLE accounts ADD COLUMN auth VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT 'password' AFTER username");
+        }
         Settings::set('schema_version', self::VERSION);
+    }
+
+    private static function addColumn(string $sql): void
+    {
+        try {
+            Db::pdo()->exec($sql);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? 0) !== 1060) { // already there: another request upgraded at the same moment
+                throw $e;
+            }
+        }
     }
 
     private static function tables(): array
@@ -38,6 +52,7 @@ final class Schema
                 name VARCHAR(190) NOT NULL DEFAULT '',
                 color CHAR(7) NOT NULL DEFAULT '#0b57d0',
                 username VARCHAR(190) NOT NULL,
+                auth VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT 'password',
                 password_enc TEXT NOT NULL,
                 imap_host VARCHAR(190) NOT NULL,
                 imap_port SMALLINT UNSIGNED NOT NULL DEFAULT 993,

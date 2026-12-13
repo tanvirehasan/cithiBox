@@ -309,6 +309,84 @@ try {
 }
 Imap::$connector = fn($user) => $box;
 
+echo "outlook\n";
+$fails_with = function (callable $fn): ?string {
+    try {
+        $fn();
+    } catch (AppError $e) {
+        return $e->key;
+    }
+    return null;
+};
+$asked = [];
+Microsoft::$http = function ($url, $form) use (&$asked) {
+    $asked[] = [$url, $form];
+    return \cb_microsoft($url, $form);
+};
+$ol = \cb_mailbox_outlook();
+Imap::$connector = fn($user) => $ol;
+check('outlook address', Accounts::detect('demo@outlook.com'), ['microsoft' => true, 'imap_host' => 'outlook.office365.com', 'imap_port' => 993, 'imap_secure' => 'ssl', 'smtp_host' => 'smtp-mail.outlook.com', 'smtp_port' => 587, 'smtp_secure' => 'tls']);
+check('who hosts a domain', [Microsoft::hosts('hotmail.co.uk', [['target' => 'hotmail-co-uk.olc.protection.outlook.com']]), Microsoft::hosts('firm.test', [['target' => 'firm-test.mail.protection.outlook.com']]), Microsoft::hosts('firm.test', [['target' => 'mail.firm.test']]), Microsoft::hosts('firm.test', [])], ['personal', 'work', null, null]);
+check('not registered yet', $fails_with(fn() => Microsoft::start('demo@outlook.com')), 'ms_app_id');
+$home = 'http://localhost/cithiBox/oauth.html';
+check('a wrong application id', $fails_with(fn() => Microsoft::configure('cithiBox', $home)), 'ms_app_id');
+check('addresses Microsoft would refuse', array_map(fn($u) => $fails_with(fn() => Microsoft::configure('1a2b3c4d-1234-1234-1234-123456789abc', $u)), ['http://192.168.0.5/oauth.html', 'http://localhost.evil.test/oauth.html', 'https://mail.example.com/oauth.html?x=1', 'https://mail.example.com/oauth.html', $home]), ['ms_redirect', 'ms_redirect', 'ms_redirect', null, null]);
+
+$go = function (string $code, ?int $id = null, array $more = []) {
+    $s = Microsoft::start('demo@outlook.com');
+    parse_str(parse_url($s['url'], PHP_URL_QUERY), $q);
+    return [$q, Microsoft::finish($more + ['code' => $code, 'state' => $s['state']], $id)];
+};
+[$q, $o] = $go('demo@outlook.com');
+$O = (int) $o['id'];
+$sent = end($asked)[1];
+check('PKCE: the code only works with our verifier', [$q['code_challenge_method'], $q['code_challenge']], ['S256', rtrim(strtr(base64_encode(hash('sha256', $sent['code_verifier'], true)), '+/', '-_'), '=')]);
+check('asks for mail and nothing else of the mailbox', $q['scope'], 'openid email profile offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send');
+check('personal accounts use their own sign-in', parse_url(end($asked)[0], PHP_URL_PATH), '/consumers/oauth2/v2.0/token');
+check('account is set up from the sign-in', [$o['email'], $o['auth'], $o['name'], $o['smtp_host']], ['demo@outlook.com', 'microsoft', 'Tanvir', 'smtp-mail.outlook.com']);
+check('the browser never sees a token', preg_match('/refresh|first/', json_encode([$o, Messages::state()])), 0);
+check('tokens are not stored in the clear', str_contains(Accounts::get($O)['password_enc'], 'refresh'), false);
+check('an old answer is refused', $fails_with(fn() => Microsoft::finish(['code' => 'demo@outlook.com', 'state' => $q['state']], null)), 'ms_expired');
+check('an answer to someone else is refused', $fails_with(function () { Microsoft::start('demo@outlook.com'); Microsoft::finish(['code' => 'demo@outlook.com', 'state' => 'guess'], null); }), 'ms_expired');
+check('registered as the wrong kind of app', $fails_with(fn() => $go('web')), 'ms_app_type');
+check('signing in as someone else is noticed', $fails_with(fn() => $go('other@outlook.com', $O)), 'ms_wrong_account');
+check('adding it again renews it', (int) $go('demo@outlook.com')[1]['id'], $O);
+[, $w] = $go('me@firm.test');
+check('work account', [$w['smtp_host'], (int) $w['id'] !== $O], ['smtp.office365.com', true]);
+Accounts::delete((int) $w['id']);
+
+fully($O);
+check('only mail folders are read', Db::col('SELECT path FROM folders WHERE account_id=? AND selectable=1 ORDER BY path', [$O]), ['Archive', 'Deleted', 'Drafts', 'INBOX', 'Junk', 'Receipts', 'Sent']);
+check('its mail', array_column(Messages::list(['view' => 'all', 'account' => $O])['rows'], 'subject'), ['Photos from the trip', 'Your receipt']);
+
+$set = fn(array $x) => Db::update('accounts', $O, ['password_enc' => Crypto::encrypt(json_encode($x + json_decode(Crypto::decrypt(Accounts::get($O)['password_enc']), true)))]);
+$n = count($asked);
+check('a good token is reused', [Microsoft::token(Accounts::get($O)), count($asked) - $n], ['first', 0]);
+$set(['exp' => time() + 60]);
+check('one about to expire is renewed', [Microsoft::token(Accounts::get($O)), json_decode(Crypto::decrypt(Accounts::get($O)['password_enc']), true)['refresh'], Microsoft::token(Accounts::get($O)), count($asked) - $n], ['renewed', 'refresh-2', 'renewed', 1]);
+$smtp = Accounts::smtp(Accounts::get($O));
+check('sending signs in with the token', [$smtp->AuthType, $smtp->Password, base64_decode($smtp->getOAuth()->getOauth64())], ['XOAUTH2', '', "user=demo@outlook.com\1auth=Bearer renewed\1\1"]);
+$e = Accounts::save(['name' => 'New Name', 'imap_host' => 'elsewhere.test', 'password' => 'x', 'signature' => 'Bye'], $O);
+check('editing keeps the sign-in', [$e['name'], $e['signature'], $e['imap_host'], Microsoft::token(Accounts::get($O))], ['New Name', 'Bye', 'outlook.office365.com', 'renewed']);
+
+Mailer::$deliver = function ($m) use ($ol) { $ol->put('Sent', $m->getSentMIMEMessage(), ['\\Seen']); }; // as Outlook.com does
+Mailer::send(['account' => $O, 'to' => [['n' => '', 'e' => 'sadia@karim.test']], 'subject' => 'Thanks', 'html' => 'x']);
+check('sent mail is listed once', array_column(Messages::list(['view' => 'sent', 'account' => $O])['rows'], 'subject'), ['Thanks']);
+
+$set(['exp' => 0, 'refresh' => 'revoked']);
+check('a withdrawn sign-in is reported', [$fails_with(fn() => Sync::account(Accounts::get($O))), Accounts::get($O)['sync_error']], ['ms_signin', 'ms_signin']);
+$go('demo@outlook.com', $O);
+check('signing in again repairs it', [Accounts::get($O)['sync_error'], $fails_with(fn() => Sync::account(Accounts::get($O)))], ['', null]);
+file_put_contents("$tmp/logs/app.log", '');
+Imap::$connector = fn($user) => $box;
+
+echo "upgrade\n";
+Db::pdo()->exec('ALTER TABLE accounts DROP COLUMN auth');
+Settings::set('schema_version', 1);
+Schema::ensure();
+Schema::ensure();
+check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [2, 'password', 's3cret']);
+
 echo "removing an account\n";
 Accounts::delete($A);
 check('its mail is gone', (int) Db::val('SELECT COUNT(*) FROM messages WHERE account_id=?', [$A]) + (int) Db::val('SELECT COUNT(*) FROM thread_refs WHERE account_id=?', [$A]), 0);

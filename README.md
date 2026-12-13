@@ -1,8 +1,6 @@
 # cithiBox
 
-**English** · [বাংলা](README.bn.md)
-
-A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain PHP and MySQL, no build step, runs on XAMPP or ordinary PHP hosting. The interface is in Bangla and English.
+A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain PHP and MySQL, no build step, runs on XAMPP or ordinary PHP hosting. The interface is in English, and can be switched to Bangla in the settings.
 
 ![Inbox with two accounts, showing made-up mail](docs/screenshot.png)
 
@@ -11,7 +9,7 @@ A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain
 - One inbox for several IMAP accounts, colour-coded, or one account at a time
 - Conversations, stars, archive, spam, trash and moving between folders, with undo
 - Compose, reply, forward, attachments, signatures, autosaved drafts and a 5-second undo for sending
-- Fast search from a local copy, in Bangla and English
+- Fast search from a local copy, in any language
 - Mail servers are found automatically for most providers
 - Works on phones
 
@@ -90,7 +88,7 @@ Neither one connects to a mail server. Both need MySQL.
 | `src/Mailer.php` | Drafts and sending |
 | `src/Accounts.php` | Accounts and server detection |
 | `public/assets/js/mailview.js` | Showing untrusted HTML mail safely |
-| `public/assets/js/i18n.js` | Bangla and English text |
+| `public/assets/js/i18n.js` | Interface text |
 
 Bug reports and pull requests are welcome. Please remove addresses, passwords and mail content from logs before posting them.
 

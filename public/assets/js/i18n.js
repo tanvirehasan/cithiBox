@@ -1,5 +1,5 @@
 // Interface text. [Bangla, English]
-let lang = document.documentElement.lang === 'en' ? 'en' : 'bn';
+let lang = document.documentElement.lang === 'bn' ? 'bn' : 'en';
 export const setLang = (l) => { lang = l; document.documentElement.lang = l; };
 export const getLang = () => lang;
 export const locale = () => (lang === 'bn' ? 'bn-BD' : 'en-GB');
@@ -243,7 +243,7 @@ const D = {
 
   // errors
   err_server: ['কিছু একটা গোলমাল হয়েছে। আবার চেষ্টা করুন; না হলে storage/logs/app.log দেখুন।', 'Something went wrong. Try again, or check storage/logs/app.log.'],
-  err_offline: ['cithiBox সার্ভারে পৌঁছানো যাচ্ছে না। Apache চালু আছে কি না দেখুন।', 'cannot reach cithiBox. Check that Apache is running.'],
+  err_offline: ['cithiBox সার্ভারে পৌঁছানো যাচ্ছে না। Apache চালু আছে কি না দেখুন।', 'cithiBox cannot be reached. Check that Apache is running.'],
   err_db_unavailable: ['MySQL চালু নেই। XAMPP থেকে চালু করুন।', 'MySQL is not running. Start it in XAMPP.'],
   err_busy: ['মেইলবক্স ব্যস্ত। একটু পরে আবার করুন।', 'The mailbox is busy. Try again in a moment.'],
   err_login_bad: ['পাসওয়ার্ড ঠিক নয়।', 'That password is not right.'],

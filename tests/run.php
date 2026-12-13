@@ -59,8 +59,8 @@ function find(array $list, string $subject): ?array
     return null;
 }
 
-$box = \cb_mailbox();
-$box2 = \cb_mailbox_info();
+$box = \cb_mailbox(true);
+$box2 = \cb_mailbox_info(true);
 Imap::$connector = fn($user) => $user === 'tanvir@cithi.test' ? $box : $box2;
 $a = account('tanvir@cithi.test');
 $b = account('info@cithi.test');

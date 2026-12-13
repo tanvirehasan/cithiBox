@@ -7,7 +7,7 @@ final class Settings
 {
     /** What the owner can change from the settings screen, with defaults. */
     private const USER_DEFAULTS = [
-        'lang' => 'bn',
+        'lang' => 'en',
         'undo_seconds' => 5,
         'images' => 'ask',       // ask | always
         'notify' => false,
@@ -33,7 +33,7 @@ final class Settings
     public static function saveUser(array $in): array
     {
         $cur = self::user();
-        if (in_array($in['lang'] ?? null, ['bn', 'en'], true)) {
+        if (in_array($in['lang'] ?? null, ['en', 'bn'], true)) {
             $cur['lang'] = $in['lang'];
         }
         if (in_array($in['images'] ?? null, ['ask', 'always'], true)) {

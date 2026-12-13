@@ -59,7 +59,7 @@ function generalPane() {
   };
   const select = (key, options, value = s[key]) => h('select', { onchange: (e) => save({ [key]: e.target.value }) }, options.map(([v, l]) => h('option', { value: v, selected: String(v) === String(value) }, l)));
   return [
-    field(t('language'), select('lang', [['bn', 'বাংলা'], ['en', 'English']])),
+    field(t('language'), select('lang', [['en', 'English'], ['bn', 'বাংলা']])),
     field(t('undo_send'), select('undo_seconds', [0, 5, 10, 20, 30].map((n) => [n, n ? t('seconds', { n: num(n) }) : t('off')]))),
     field(t('page_size'), select('page_size', [25, 50, 100].map((n) => [n, num(n)]))),
     field(t('ext_images'), select('images', [['ask', t('images_ask')], ['always', t('images_always')]]), t('images_note')),

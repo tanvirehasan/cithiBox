@@ -1,0 +1,5 @@
+# Everything is served from public/. Source, storage and vendor files are
+# never reachable from the browser.
+Options -Indexes
+RewriteEngine On
+RewriteRule ^(.*)$ public/$1 [L]

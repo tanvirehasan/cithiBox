@@ -1,0 +1,241 @@
+<?php
+// php tests/run.php   - uses its own database, which is dropped afterwards.
+declare(strict_types=1);
+
+namespace CithiBox;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+$tmp = sys_get_temp_dir() . '/cithibox_test_' . getmypid();
+mkdir($tmp);
+$cfg = require dirname(__DIR__) . (is_file(dirname(__DIR__) . '/config.php') ? '/config.php' : '/config.sample.php');
+$cfg['db']['name'] = 'cithibox_test_' . getmypid();
+file_put_contents("$tmp/config.php", '<?php return ' . var_export($cfg, true) . ';');
+define('CB_STORAGE', $tmp);
+define('CB_CONFIG', "$tmp/config.php");
+require_once dirname(__DIR__) . '/src/bootstrap.php';
+require __DIR__ . '/FakeImap.php';
+require __DIR__ . '/fixtures.php';
+
+register_shutdown_function(function () use ($tmp, $cfg) {
+    Db::pdo()->exec("DROP DATABASE IF EXISTS `{$cfg['db']['name']}`");
+    $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($tmp, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $f) {
+        $f->isDir() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+    }
+    rmdir($tmp);
+});
+
+$fails = 0;
+function check(string $what, mixed $got, mixed $want = true): void
+{
+    global $fails;
+    if ($got === $want) {
+        echo "  ok  $what\n";
+        return;
+    }
+    $fails++;
+    echo "FAIL  $what\n      got  " . json_encode($got, JSON_UNESCAPED_UNICODE) . "\n      want " . json_encode($want, JSON_UNESCAPED_UNICODE) . "\n";
+}
+function account(string $email): array
+{
+    return Accounts::get(Db::insert('accounts', ['email' => $email, 'name' => 'Tanvir', 'username' => $email, 'password_enc' => Crypto::encrypt('s3cret'), 'imap_host' => 'h', 'smtp_host' => 'h', 'created_at' => time()]));
+}
+function fully(int $id): array
+{
+    do {
+        $r = Sync::account(Accounts::get($id), 60.0, true);
+    } while (!$r['done']);
+    return $r;
+}
+function find(array $list, string $subject): ?array
+{
+    foreach ($list['rows'] as $r) {
+        if (str_contains($r['subject'], $subject)) {
+            return $r;
+        }
+    }
+    return null;
+}
+
+$box = \cb_mailbox();
+$box2 = \cb_mailbox_info();
+Imap::$connector = fn($user) => $user === 'tanvir@cithi.test' ? $box : $box2;
+$a = account('tanvir@cithi.test');
+$b = account('info@cithi.test');
+$A = (int) $a['id'];
+
+echo "import\n";
+check('password is not stored in the clear', str_contains($a['password_enc'], 's3cret'), false);
+check('password decrypts', Crypto::decrypt($a['password_enc']), 's3cret');
+fully($A);
+fully((int) $b['id']);
+$server = array_sum(array_map(fn($x) => count($x['msgs']), $box->boxes));
+check('every message imported', (int) Db::val('SELECT COUNT(*) FROM messages WHERE account_id=?', [$A]), $server);
+check('roles found', Db::col('SELECT role FROM folders WHERE account_id=? AND role IS NOT NULL ORDER BY role', [$A]), ['drafts', 'inbox', 'junk', 'sent', 'trash']);
+check('declared Junk wins over folder called spam', Db::val("SELECT path FROM folders WHERE account_id=? AND role='junk'", [$A]), 'INBOX.Junk');
+check('folder label drops INBOX prefix', Db::val("SELECT name FROM folders WHERE path='INBOX.Clients.Dhaka'"), 'Clients/Dhaka');
+$before = $box->fetches;
+$r = Sync::account(Accounts::get($A));
+check('second pass finds nothing new', [$r['changed'], $r['done'], $box->fetches - $before], [false, true, 0]);
+
+echo "lists\n";
+$in = Messages::list(['view' => 'inbox']);
+check('unified inbox size', $in['total'], 140); // 8 conversations + 130 singles + 2 in the other account
+check('page size', count($in['rows']), 50);
+$q = $in['rows'][0];
+check('newest conversation first', $q['subject'], 'কোটেশন দরকার: ৫০টি অফিস চেয়ার');
+check('conversation spans Inbox and Sent', $q['count'], 3);
+check('row acts only on its own folder', count($q['ids']), 2);
+check('senders', array_map(fn($p) => $p['me'] ? 'me' : $p['n'], $q['people']), ['রাফি আহমেদ', 'me']);
+check('attachment flag', $q['attach']);
+check('unread', $q['seen'], false);
+check('snippet has no quoted text', $q['snippet'], 'দাম ঠিক আছে। PO সংযুক্ত করলাম, আগামী রবিবার থেকে কাজ শুরু করতে পারেন। রাফি');
+check('reply before its parent is threaded', find($in, 'Contract draft')['count'], 2);
+check('legacy charset subject and text', [find($in, 'Reuni')['subject'] ?? null, find($in, 'Reuni')['snippet'] ?? null], ['Reunión mañana', 'Hola, ¿qué tal? Nos vemos mañana.']);
+check('inline picture is not an attachment', find($in, 'hosting plan')['attach'], false);
+check('html-only snippet', str_starts_with(find($in, 'hosting plan')['snippet'], 'Your plan renews soon Business Hosting renews on 28 December 2026.'));
+check('message without subject or id', find(Messages::list(['view' => 'search', 'q' => 'from:scanner']), '')['subject'], '');
+check('one account', Messages::list(['view' => 'inbox', 'account' => $b['id']])['total'], 2);
+check('last page is clamped', Messages::list(['view' => 'inbox', 'page' => 99])['page'], 3);
+check('sent shows recipients', find(Messages::list(['view' => 'sent']), 'Proposal')['people'][0]['n'], 'Shahana Begum');
+$st = Messages::state();
+check('state has no password', array_key_exists('password_enc', $st[0]), false);
+
+echo "search\n";
+$s = fn($q) => Messages::list(['view' => 'search', 'q' => $q])['total'];
+check('Bangla body text', $s('মিরপুর'), 1);
+check('vowel signs matter', $s('মিরপার'), 0);
+check('from', $s('from:kamrul'), 1);
+check('from + text', $s('from:rafi চেয়ার'), 1);
+check('phrase', $s('"shorten the notice"'), 1);
+check('has:attachment', $s('has:attachment'), 1);
+check('is:starred', $s('is:starred'), 1);
+check('junk is left out', $s('lottery'), 0);
+check('in:spam', $s('in:spam lottery'), 1);
+check('% is literal', $s('%'), 0);
+
+echo "bodies\n";
+$th = Messages::thread($q['thread'], $q['last']);
+check('thread order', array_map(fn($m) => $m['role'], $th['messages']), ['inbox', 'sent', 'inbox']);
+$last = $th['messages'][2]['id'];
+$body = Messages::bodies([$last])[$last];
+check('html chosen over plain', [$body['is_plain'], str_contains($body['html'], '<b>PO</b>')], [false, true]);
+check('attachment names', array_column($body['files'], 'name'), ['PO-2026-118.pdf', 'অফিস লেআউট.png']);
+$f = Messages::withImap($last, fn($i, $p, $u) => Body::file($i, $p, $u, $body['files'][1]['part']));
+check('attachment survives intact', $f['data'] === \cb_png());
+$sent = Messages::bodies([$th['messages'][1]['id']])[$th['messages'][1]['id']];
+check('quoted tail is marked', (bool) preg_match('~class="cb-quote">.*মিরপুর~s', $sent['html']));
+$hid = find($in, 'hosting plan')['last'];
+$hb = Messages::bodies([$hid])[$hid];
+check('cid becomes a local url', str_contains($hb['html'], "api.php?a=att&id=$hid&part="));
+check('inline picture marked', $hb['files'][0]['inline']);
+$fl = find($in, 'Minutes')['last'];
+check('flowed text is unwrapped', str_contains(Messages::bodies([$fl])[$fl]['plain'], 'sending program and should'));
+$nl = find(Messages::list(['view' => 'search', 'q' => 'from:nusrat']), '')['last'];
+check('link stops before the full stop', str_contains(Messages::bodies([$nl])[$nl]['html'], '<a href="https://shishubikash.test/contact">https://shishubikash.test/contact</a>.'));
+
+echo "actions\n";
+$row = find($in, '14 new orders');
+$res = Messages::act('archive', $row['ids']);
+check('archive folder is created below INBOX', isset($box->boxes['INBOX.Archive']) && count($box->boxes['INBOX.Archive']['msgs']) === 1);
+check('gone from inbox', find(Messages::list(['view' => 'inbox']), '14 new orders'), null);
+check('in archive', Messages::list(['view' => 'archive'])['total'], 1);
+Messages::act('restore', [], $res);
+check('undo brings it back', find(Messages::list(['view' => 'inbox']), '14 new orders')['ids'], $row['ids']);
+$box->uidplus = false;
+$res = Messages::act('trash', $row['ids']);
+check('move works without UIDPLUS', [count($res['undo']), Messages::list(['view' => 'trash'])['total']], [1, 1]);
+$box->uidplus = true;
+fully($A);
+check('sync after a move makes no duplicate', (int) Db::val("SELECT COUNT(*) FROM messages WHERE subject='14 new orders are waiting to ship'"), 1);
+Messages::act('delete', $row['ids']);
+check('delete forever', count($box->boxes['INBOX.Trash']['msgs']), 0);
+Messages::act('read', $q['ids']);
+check('read flag reaches the server', array_filter($box->boxes['INBOX']['msgs'], fn($m) => str_contains($m['raw'], '<q3@padma.test>') && in_array('\\seen', $m['flags'], true)) !== []);
+Messages::emptyRole('junk', 0);
+check('empty spam', [count($box->boxes['INBOX.Junk']['msgs']), Messages::list(['view' => 'junk'])['total']], [0, 0]);
+
+echo "changes made elsewhere\n";
+$uid = array_key_last($box->boxes['INBOX']['msgs']);
+$box->boxes['INBOX']['msgs'][$uid]['flags'] = ['\\flagged'];
+unset($box->boxes['INBOX']['msgs'][$uid - 1]);
+\cb_put($box, 'INBOX', 5, ['From' => \cb_addr('New Person', 'new@person.test'), 'To' => 'tanvir@cithi.test', 'Subject' => 'Just arrived'], 'hello');
+$r = Sync::account(Accounts::get($A));
+check('new mail is announced once', array_column($r['new'], 'subject'), ['Just arrived']);
+$fid = Db::val("SELECT id FROM folders WHERE account_id=? AND role='inbox'", [$A]);
+check('flag change picked up', Db::one('SELECT seen,flagged FROM messages WHERE folder_id=? AND uid=?', [$fid, $uid]), ['seen' => 0, 'flagged' => 1]);
+check('deletion picked up', Db::val('SELECT COUNT(*) FROM messages WHERE folder_id=? AND uid=?', [$fid, $uid - 1]), 0);
+$box->boxes['INBOX']['validity'] = 8;
+fully($A);
+check('renumbered folder is re-imported', (int) Db::val('SELECT COUNT(*) FROM messages WHERE folder_id=?', [$fid]), count($box->boxes['INBOX']['msgs']));
+
+echo "writing\n";
+$last = (int) Db::val("SELECT id FROM messages WHERE message_id='q3@padma.test'");
+$p = Mailer::prepare('replyall', $last);
+check('reply to sender', array_column($p['to'], 'e'), ['rafi@padmatraders.test']);
+check('reply-all keeps others, drops me', array_column($p['cc'], 'e'), ['accounts@padmatraders.test']);
+check('Re: is not doubled', $p['subject'], 'Re: কোটেশন দরকার: ৫০টি অফিস চেয়ার');
+$mr = (int) Db::val("SELECT id FROM messages WHERE subject='Minutes from Thursday'");
+check('Reply-To is honoured', array_column(Mailer::prepare('reply', $mr)['to'], 'e'), ['team@rana.test']);
+$fw = Mailer::prepare('forward', $last);
+check('forward carries attachments', array_column($fw['files'], 'name'), ['PO-2026-118.pdf', 'অফিস লেআউট.png']);
+$hid = (int) Db::val("SELECT id FROM messages WHERE subject LIKE 'Your hosting plan%'");
+$hr = Mailer::prepare('reply', $hid);
+check('quoted picture is copied, not listed', [(bool) preg_match('/api\.php\?a=upl&t=[0-9a-f]{32}/', $hr['html']), $hr['files']], [true, []]);
+
+$d1 = Mailer::saveDraft(['account' => $A, 'to' => [], 'subject' => 'খসড়া', 'html' => 'প্রথম <img src="' . htmlspecialchars(preg_replace('~.*(api\.php\?a=upl&t=[0-9a-f]{32}).*~s', '$1', $hr['html'])) . '">', 'files' => [$fw['files'][0]['token']]])['draft'];
+$drafts = fn() => array_values($box->boxes['INBOX.Drafts']['msgs']);
+check('draft without recipient is saved', [count($drafts()), $d1 > 0, str_contains($drafts()[0]['raw'], 'cithibox.invalid')], [1, true, false]);
+$d2 = Mailer::saveDraft(['account' => $A, 'to' => [['n' => 'রাফি', 'e' => 'rafi@padmatraders.test']], 'bcc' => [['n' => '', 'e' => 'hidden@x.test']], 'subject' => 'খসড়া', 'html' => 'দ্বিতীয় <img src="cid:none">', 'files' => [$fw['files'][0]['token']], 'draft' => $d1, 'ref' => $last])['draft'];
+check('saving again replaces it', count($drafts()), 1);
+$o = Mailer::prepare('draft', $d2);
+check('draft reopens complete', [$o['subject'], $o['to'], array_column($o['bcc'], 'e'), array_column($o['files'], 'name'), $o['ref']], ['খসড়া', [['n' => 'রাফি', 'e' => 'rafi@padmatraders.test']], ['hidden@x.test'], ['PO-2026-118.pdf'], $last]);
+check('drafts list', Messages::list(['view' => 'drafts'])['rows'][0]['draft']);
+check('draft joins the conversation', count(Messages::thread((int) Db::val('SELECT thread_id FROM messages WHERE id=?', [$last]), $last)['messages']), 4);
+Mailer::discard($d2);
+check('discard', count($drafts()), 0);
+try {
+    Mailer::send(['account' => $A, 'to' => [['e' => 'not-an-address']], 'subject' => 'x']);
+    check('bad address is refused', false);
+} catch (AppError $e) {
+    check('bad address is refused', [$e->key, $e->detail], ['address_invalid', 'not-an-address']);
+}
+try {
+    Mailer::send(['account' => $A, 'to' => [], 'subject' => 'x']);
+    check('nobody to send to', false);
+} catch (AppError $e) {
+    check('nobody to send to', $e->key, 'no_recipients');
+}
+
+$out = [];
+Mailer::$deliver = function ($m) use (&$out) { $out[] = $m; };
+$nSent = count($box->boxes['INBOX.Sent']['msgs']);
+$d = Mailer::saveDraft(['account' => $A, 'to' => [['n' => '', 'e' => 'rafi@padmatraders.test']], 'subject' => 'Re: x', 'html' => 'y', 'ref' => $last])['draft'];
+$r = Mailer::send(['account' => $A, 'to' => [['n' => 'রাফি', 'e' => 'rafi@padmatraders.test']], 'bcc' => [['n' => '', 'e' => 'boss@x.test']], 'subject' => 'Re: কোটেশন', 'html' => '<b>ধন্যবাদ</b> <img src="data:image/png;base64,' . base64_encode(\cb_png()) . '">', 'files' => [$fw['files'][0]['token']], 'ref' => $last, 'draft' => $d]);
+$mime = $out[0]->getSentMIMEMessage();
+check('sent', $r, ['sent' => true, 'warning' => null]);
+check('recipient copy hides Bcc', str_contains($mime, 'boss@x.test'), false);
+check('threading headers', [(bool) preg_match('/^In-Reply-To: <q3@padma\.test>/mi', $mime), (bool) preg_match('/^References: <q1@padma\.test>\s+<q2@cithi\.test>\s+<q3@padma\.test>/mi', $mime)], [true, true]);
+check('pasted picture is embedded', [(bool) preg_match('/^Content-ID: <[0-9a-f]+@cithibox>/mi', $mime), str_contains($mime, 'data:image')], [true, false]);
+$copy = end($box->boxes['INBOX.Sent']['msgs']);
+check('own copy is in Sent, read, with Bcc', [count($box->boxes['INBOX.Sent']['msgs']) - $nSent, $copy['flags'], str_contains($copy['raw'], 'boss@x.test')], [1, ['\\seen'], true]);
+check('draft is gone after sending', count($drafts()), 0);
+check('original is marked answered', (int) Db::val('SELECT answered FROM messages WHERE id=?', [$last]), 1);
+check('sent reply joins the conversation', Db::val("SELECT m.thread_id=(SELECT thread_id FROM messages WHERE id=?) FROM messages m WHERE m.subject='Re: কোটেশন'", [$last]), 1);
+
+echo "contacts\n";
+check('suggest by Bangla name', array_column(Contacts::suggest('রাফি'), 'e'), ['rafi@padmatraders.test']);
+check('own address is not suggested', Contacts::suggest('tanvir@cithi'), []);
+
+echo "removing an account\n";
+Accounts::delete($A);
+check('its mail is gone', (int) Db::val('SELECT COUNT(*) FROM messages WHERE account_id=?', [$A]) + (int) Db::val('SELECT COUNT(*) FROM thread_refs WHERE account_id=?', [$A]), 0);
+
+$log = @file_get_contents("$tmp/logs/app.log");
+if ($log) {
+    echo "\nlogged:\n$log";
+}
+echo $fails ? "\n$fails failed\n" : "\nall passed\n";
+exit($fails ? 1 : 0);

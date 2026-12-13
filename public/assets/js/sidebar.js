@@ -1,7 +1,8 @@
 import { S, href } from './state.js';
 import { t } from './i18n.js';
 import { h, icon, iconBtn, num, errText } from './ui.js';
-import { openSettings, openAccountForm } from './settings.js';
+import { openSettings } from './settings.js';
+import { openAccountForm } from './accountform.js';
 import { compose } from './compose.js';
 
 export const VIEW_ICON = { inbox: 'inbox', unread: 'unread', starred: 'star', sent: 'send', drafts: 'draft', archive: 'archive', all: 'all-mail', junk: 'spam', trash: 'trash' };

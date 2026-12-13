@@ -1,12 +1,13 @@
 import { S, adopt, post, parseRoute, href, go, listKey, whenSignedOut } from './state.js';
 import { t, getLang } from './i18n.js';
-import { h, icon, iconBtn, menu, closeMenu, toast } from './ui.js';
+import { h, icon, iconBtn, menu, closeMenu, toast, passwordInput } from './ui.js';
 import { drawSidebar, toggleDrawer, closeDrawer } from './sidebar.js';
 import { loadList, drawList, moveCursor, cursorRow, toggleCursor, openCursor, chosen, neighbour } from './list.js';
 import { openThread, closeThread } from './thread.js';
 import { act } from './actions.js';
 import { compose } from './compose.js';
-import { openSettings, openAccountForm, passwordInput, langButton, signOut } from './settings.js';
+import { openSettings, langButton, signOut } from './settings.js';
+import { openAccountForm } from './accountform.js';
 import { startSync, stopSync } from './sync.js';
 
 const app = document.getElementById('app');

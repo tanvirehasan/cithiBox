@@ -104,9 +104,10 @@ export function menu(anchor, items, { align = 'left' } = {}) {
 
 /* ---------- dialogs ---------- */
 
-export function modal(title, body, { cls = '', onclose, locked = false } = {}) {
+/** bare: the body brings its own heading and close button */
+export function modal(title, body, { cls = '', onclose, locked = false, bare = false } = {}) {
   const d = h('dialog', { class: `modal ${cls}`, 'aria-label': title },
-    h('header', null, h('h2', null, title), !locked && iconBtn('close', t('close'), () => d.close())), body);
+    !bare && h('header', null, h('h2', null, title), !locked && iconBtn('close', t('close'), () => d.close())), body);
   d.addEventListener('close', () => { d.remove(); onclose?.(); });
   if (locked) d.addEventListener('cancel', (e) => e.preventDefault());
   document.body.append(d);
@@ -122,6 +123,21 @@ export function confirmBox(title, text, ok, { danger = true } = {}) {
       h('button', { type: 'button', class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { yes = true; d.close(); } }, ok))),
     { cls: 'small', onclose: () => done(yes) });
   });
+}
+
+/* ---------- form fields ---------- */
+
+export const field = (label, input, note) => h('label', { class: 'f' }, h('span', null, label), input, note ? h('small', null, note) : null);
+
+export function passwordInput(props = {}) {
+  const i = h('input', { type: 'password', required: true, ...props });
+  const b = iconBtn('eye', t('show_password'), () => {
+    const show = i.type === 'password';
+    i.type = show ? 'text' : 'password';
+    b.setAttribute('aria-pressed', String(show));
+    b.replaceChildren(icon(show ? 'eye-off' : 'eye'));
+  });
+  return Object.assign(h('span', { class: 'pw' }, i, b), { input: i });
 }
 
 /* ---------- formatting ---------- */

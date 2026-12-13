@@ -5,7 +5,7 @@ import { act, busy, moveTargets, enqueue } from './actions.js';
 import { syncAll } from './sync.js';
 import { folderLabel, VIEW_ICON, progress } from './sidebar.js';
 import { compose } from './compose.js';
-import { openAccountForm } from './settings.js';
+import { openAccountForm } from './accountform.js';
 
 let seq = 0;
 let cursor = -1;

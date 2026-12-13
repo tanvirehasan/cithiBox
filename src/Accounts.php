@@ -10,8 +10,8 @@ final class Accounts
     private const COLORS = ['#0b57d0', '#b3261e', '#146c2e', '#7b4bb7', '#b06000', '#00677f', '#a8306f', '#5b6236'];
 
     private const PROVIDERS = [
-        'gmail.com' => ['imap.gmail.com', 'smtp.gmail.com'],
-        'googlemail.com' => ['imap.gmail.com', 'smtp.gmail.com'],
+        'gmail.com' => [Imap::GMAIL, 'smtp.gmail.com'],
+        'googlemail.com' => [Imap::GMAIL, 'smtp.gmail.com'],
         'yahoo.com' => ['imap.mail.yahoo.com', 'smtp.mail.yahoo.com'],
         'ymail.com' => ['imap.mail.yahoo.com', 'smtp.mail.yahoo.com'],
         'icloud.com' => ['imap.mail.me.com', 'smtp.mail.me.com', 587, 'tls'],
@@ -40,18 +40,27 @@ final class Accounts
         return $a;
     }
 
-    /** Works out server settings from the address alone. */
-    public static function detect(string $email): array
+    /** Works out server settings from the address alone. $gmail: the owner says this address lives at Google. */
+    public static function detect(string $email, bool $gmail = false): array
     {
         $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new AppError('email_invalid');
+        }
+        if ($gmail) {
+            $domain = 'gmail.com';
         }
         if (in_array($domain, self::NEEDS_OAUTH, true)) {
             throw new AppError('needs_oauth', $domain);
         }
         if ($p = self::PROVIDERS[$domain] ?? null) {
             return self::settings($p[0], 993, 'ssl', $p[1], $p[2] ?? 465, $p[3] ?? 'ssl');
+        }
+
+        $mx = @dns_get_record($domain, DNS_MX) ?: [];
+        usort($mx, fn($a, $b) => $a['pri'] <=> $b['pri']);
+        if (preg_match('/(^|\.)google(mail)?\.com$/i', $mx[0]['target'] ?? '')) {
+            return self::detect($email, true); // Google Workspace: own domain, Gmail's servers
         }
 
         $hosts = [];
@@ -61,8 +70,6 @@ final class Accounts
             }
         }
         array_push($hosts, "mail.$domain", $domain, "imap.$domain");
-        $mx = @dns_get_record($domain, DNS_MX) ?: [];
-        usort($mx, fn($a, $b) => $a['pri'] <=> $b['pri']);
         foreach (array_slice($mx, 0, 2) as $r) {
             $hosts[] = $r['target'];
         }
@@ -196,6 +203,10 @@ final class Accounts
             $row['signature'] = (string) $in['signature'];
         }
 
+        if ($row['imap_host'] === Imap::GMAIL && preg_match('/^[a-z]{16}$/i', $bare = preg_replace('/\s+/u', '', $pass) ?? '')) {
+            $pass = $bare; // Google shows App Passwords in four groups; the spaces are only for reading
+        }
+
         $touched = !$old || ($in['password'] ?? '') !== '' || array_filter(
             ['username', 'verify_cert', 'imap_host', 'imap_port', 'imap_secure', 'smtp_host', 'smtp_port', 'smtp_secure'],
             fn($k) => (string) $row[$k] !== (string) $old[$k]
@@ -258,6 +269,9 @@ final class Accounts
 
     private static function testSmtp(array $row, string $pass): void
     {
+        if (Mailer::$deliver) {
+            return; // tests never reach a real server
+        }
         $m = self::smtp($row, $pass);
         try {
             $m->smtpConnect();

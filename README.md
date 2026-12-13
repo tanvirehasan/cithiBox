@@ -34,7 +34,20 @@ composer install --no-dev
 
 If the servers are not found automatically, cPanel lists them under Email Accounts → **Connect Devices**.
 
-Gmail needs an [App Password](https://support.google.com/accounts/answer/185833). Outlook.com and Hotmail are not supported yet, because Microsoft requires OAuth sign-in.
+### Gmail
+
+Choose **Gmail** when adding the account. Google does not accept your normal password here, so you need an [App Password](https://support.google.com/accounts/answer/185833):
+
+1. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/twosv).
+2. Create an [App Password](https://myaccount.google.com/apppasswords) and paste its 16 letters into cithiBox.
+
+This also works for Google Workspace addresses on your own domain, unless the administrator has switched off App Passwords or IMAP. Changing your Google password cancels existing App Passwords.
+
+Gmail labels appear as folders. **Archive** is everything in All Mail that is not in Inbox, Sent or Drafts. Archiving a message, or moving it back to the inbox, keeps its labels.
+
+### Outlook.com and Hotmail
+
+Not supported yet, because Microsoft requires OAuth sign-in.
 
 ## Before you rely on it
 

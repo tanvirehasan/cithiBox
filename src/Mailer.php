@@ -228,9 +228,9 @@ final class Mailer
 
     private static function dropDraft(Socket $imap, array $acc, int $id): void
     {
-        $r = Db::one("SELECT m.id,m.uid,f.path FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=? AND m.account_id=? AND f.role='drafts'", [$id, $acc['id']]);
+        $r = Db::one("SELECT m.id,m.uid,f.path,f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=? AND m.account_id=? AND f.role='drafts'", [$id, $acc['id']]);
         if ($r) {
-            Messages::expunge($imap, [$r]);
+            Messages::expunge($imap, (int) $acc['id'], [$r]);
         }
     }
 
@@ -291,8 +291,10 @@ final class Mailer
         $imap = null;
         try {
             $imap = Imap::forAccount($acc);
-            if (!str_ends_with($acc['smtp_host'], '.gmail.com')) { // Gmail files its own copy
+            if (!str_ends_with($acc['smtp_host'], '.gmail.com')) {
                 self::append($imap, $acc, 'sent', self::ownCopy($m), ['\\seen']);
+            } elseif ($sent = (int) Db::val("SELECT id FROM folders WHERE account_id=? AND role='sent'", [$acc['id']])) {
+                Imap::guard(fn() => Sync::quick($imap, $acc, $sent)); // Gmail files its own copy; fetch that one
             }
             if ($d = (int) ($in['draft'] ?? 0)) {
                 self::dropDraft($imap, $acc, $d);

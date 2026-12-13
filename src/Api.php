@@ -67,7 +67,7 @@ final class Api
                 return ['settings' => Settings::saveUser($in)];
 
             case 'detect':
-                return Accounts::detect(strtolower(trim((string) ($in['email'] ?? ''))));
+                return Accounts::detect(strtolower(trim((string) ($in['email'] ?? ''))), !empty($in['gmail']));
             case 'account':
                 return ['account' => Accounts::save($in, $id ?: null)];
             case 'account_delete':

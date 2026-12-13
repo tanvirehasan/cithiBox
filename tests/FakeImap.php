@@ -4,7 +4,7 @@ declare(strict_types=1);
 use Horde_Imap_Client as H;
 
 /** An in-memory mailbox that answers like the real client. No network. */
-final class FakeImap extends Horde_Imap_Client_Socket
+class FakeImap extends Horde_Imap_Client_Socket
 {
     /** @var array<string,array{validity:int,next:int,attr:string[],msgs:array<int,array{raw:string,flags:string[],date:int}>}> */
     public array $boxes = [];

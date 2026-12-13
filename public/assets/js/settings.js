@@ -107,8 +107,39 @@ export function openAccountForm(acc = null, after) {
   const name = h('input', { type: 'text', value: acc?.name || '', autocomplete: 'name' });
   const email = h('input', { type: 'email', value: acc?.email || '', required: true, autocomplete: 'off', disabled: editing, placeholder: 'name@yourdomain.com' });
   const pass = passwordInput({ autocomplete: 'off', required: !editing });
-  const gmail = h('p', { class: 'note', hidden: true }, t('gmail_note'));
-  email.addEventListener('input', () => { gmail.hidden = !/@(gmail|googlemail)\.com$/i.test(email.value.trim()); detected = false; });
+
+  // Gmail: same form, other instructions. The server is known, the password is the hard part.
+  let gmail = false;
+  let picked = false; // chosen by hand, so typing must not switch it back
+  let warned = false;
+  const out = (href, label) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener noreferrer' }, label);
+  const steps = h('div', { class: 'steps', hidden: true }, h('p', null, t('gm_intro')), h('ol', null,
+    h('li', null, t('gm_step1'), out('https://myaccount.google.com/signinoptions/twosv', t('gm_open1'))),
+    h('li', null, t('gm_step2'), out('https://myaccount.google.com/apppasswords', t('gm_open2'))),
+    h('li', null, t('gm_step3'))), h('small', null, t('gm_same')));
+  const passField = field(t('acc_password'), pass, editing ? t('acc_password_keep') : null);
+  const lead = h('p', { class: 'lead' }, t('acc_intro'));
+  const kinds = h('div', { class: 'seg', role: 'group', 'aria-label': t('acc_kind') }, [[false, t('kind_webmail')], [true, 'Gmail']].map(([g, label]) =>
+    h('button', { type: 'button', onclick: () => { picked = true; setGmail(g); email.focus(); } }, label)));
+  const setGmail = (on) => {
+    if (!editing && on !== gmail) {
+      detected = false;
+      srv.imap.host.value = srv.smtp.host.value = '';
+    }
+    gmail = on;
+    steps.hidden = !on || (editing && !/^gmail_/.test(acc.sync_error));
+    lead.hidden = on;
+    adv.hidden = on && !editing;
+    passField.firstChild.textContent = on ? 'App Password' : t('acc_password');
+    email.placeholder = on ? 'name@gmail.com' : 'name@yourdomain.com';
+    [...kinds.children].forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === on)));
+  };
+  email.addEventListener('input', () => {
+    const g = /@(gmail|googlemail)\.com$/i.test(email.value.trim());
+    detected = warned = false;
+    if (g !== gmail && (g || !picked)) setGmail(g);
+  });
+  pass.input.addEventListener('input', () => { warned = false; });
 
   const user = h('input', { type: 'text', value: acc?.username || '', placeholder: t('acc_email'), autocomplete: 'off' });
   const srv = {};
@@ -131,6 +162,7 @@ export function openAccountForm(acc = null, after) {
   const go1 = h('button', { class: 'btn primary' }, editing ? t('save') : t('acc_connect'));
 
   let detected = false;
+  const fillServers = (f) => { for (const p of ['imap', 'smtp']) for (const k of ['host', 'port', 'secure']) srv[p][k].value = f[`${p}_${k}`]; };
   const fail = (e) => {
     err.textContent = errText(e);
     err.hidden = false;
@@ -145,12 +177,17 @@ export function openAccountForm(acc = null, after) {
     try {
       if (!editing && !detected && !srv.imap.host.value.trim()) {
         working(t('acc_finding'));
-        const f = await post('detect', { email: email.value.trim() });
-        for (const p of ['imap', 'smtp']) for (const k of ['host', 'port', 'secure']) srv[p][k].value = f[`${p}_${k}`];
+        const f = await post('detect', { email: email.value.trim(), gmail });
+        fillServers(f);
         detected = true;
         // Never send the password to a server we could not verify without asking first.
         if (f.not_found) return fail({ key: 'server_notfound' });
         if (f.cert_problem) return fail({ key: 'imap_cert' });
+        if (!gmail && f.imap_host === 'imap.gmail.com') { setGmail(true); fillServers(f); detected = true; }
+      }
+      if (gmail && !editing && !warned && !/^[a-z]{16}$/i.test(pass.input.value.replace(/\s+/g, ''))) {
+        warned = true;
+        return fail({ key: 'gmail_app_password' });
       }
       working(t('acc_testing'));
       const body = { name: name.value.trim(), email: email.value.trim(), password: pass.input.value, username: user.value.trim(), verify_cert: !insecure.checked, signature: cleanForEditor(sig.innerHTML), skip_smtp: skipSmtp };
@@ -170,11 +207,12 @@ export function openAccountForm(acc = null, after) {
   }
 
   const form = h('form', { class: 'accform', onsubmit: (e) => { e.preventDefault(); submit(); } },
-    !editing && h('p', { class: 'lead' }, t('acc_intro')),
-    field(t('acc_email'), email), field(t('acc_password'), pass, editing ? t('acc_password_keep') : null), gmail, field(t('acc_name'), name),
+    !editing && kinds, !editing && lead,
+    field(t('acc_email'), email), steps, passField, field(t('acc_name'), name),
     editing && h('div', { class: 'f' }, h('span', null, t('acc_signature')), sig), editing && field(t('acc_color'), color),
     err, adv, h('div', { class: 'btns stick' }, skip, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, t('cancel')), go1));
   const d = modal(t(editing ? 'acc_edit_title' : 'acc_add_title'), form);
+  setGmail(acc?.imap_host === 'imap.gmail.com');
   (editing ? name : email).focus();
 }
 

@@ -22,7 +22,7 @@ final class Sync
     private const HTML_BYTES = 49152;
     private const TEXT_STORED = 4000;
 
-    /** Folders the server fills with copies of mail that lives elsewhere. */
+    /** Folders the server fills with copies of mail that lives elsewhere. Gmail's All Mail is the exception, see folders(). */
     private const VIRTUAL = ['all', 'flagged', 'important'];
 
     /**
@@ -111,6 +111,7 @@ final class Sync
     public static function folders(Socket $imap, int $accountId): bool
     {
         $rows = [];
+        $gmail = Imap::isGmail($imap);
         foreach ($imap->listMailboxes('*', H::MBOX_ALL, ['attributes' => true, 'special_use' => true]) as $path => $info) {
             $path = (string) $path;
             $attr = array_map('strtolower', $info['attributes'] ?? []);
@@ -125,9 +126,12 @@ final class Sync
                     $role = $r;
                 }
             }
+            if ($gmail && $role === 'all') {
+                $role = 'archive'; // archived mail has no other home on Gmail
+            }
             $rows[$path] = [
                 'declared' => $role !== null,
-                'role' => $role ?? self::guessRole(end($parts)),
+                'role' => $role ?? ($gmail ? null : self::guessRole(end($parts))), // a label named "Trash" is just a label
                 'name' => self::label($parts),
                 'delimiter' => $delim,
                 'selectable' => (int) (!in_array('\\noselect', $attr, true) && !in_array($role, self::VIRTUAL, true)),
@@ -187,8 +191,9 @@ final class Sync
         if ($f = $find()) {
             return $f;
         }
-        if ($role === 'archive' && ($f = Db::one("SELECT * FROM folders WHERE account_id=? AND role='all'", [$accountId]))) {
-            return $f; // Gmail: leaving the inbox is what archiving means.
+        if (Imap::isGmail($imap)) {
+            // Its own folders always exist, but each can be hidden from mail apps. A label of the same name would do nothing.
+            throw new AppError('gmail_folder_hidden', ['sent' => 'Sent Mail', 'drafts' => 'Drafts', 'trash' => 'Trash', 'junk' => 'Spam', 'archive' => 'All Mail'][$role]);
         }
         $name = ['sent' => 'Sent', 'drafts' => 'Drafts', 'trash' => 'Trash', 'junk' => 'Junk', 'archive' => 'Archive'][$role];
         $nested = Db::one("SELECT delimiter FROM folders WHERE account_id=? AND path LIKE 'INBOX_%' LIMIT 1", [$accountId]);
@@ -217,7 +222,9 @@ final class Sync
     private static function folder(Socket $imap, array $acc, array $f, array $st, bool $force = false): array
     {
         $sig = implode(':', [$st['uidvalidity'] ?? 0, $st['uidnext'] ?? 0, $st['messages'] ?? 0, $st['unseen'] ?? 0, $st['highestmodseq'] ?? '-']);
-        $fresh = !empty($st['highestmodseq']) || time() - (int) $f['checked_at'] < self::FULL_CHECK_TTL;
+        // Archiving in Gmail only takes a label off, which need not show in All Mail's status.
+        $labels = $f['role'] === 'archive' && Imap::isGmail($imap);
+        $fresh = (!empty($st['highestmodseq']) && !$labels) || time() - (int) $f['checked_at'] < self::FULL_CHECK_TTL;
         if (!$force && $sig === $f['sig'] && !$f['pending'] && $fresh) {
             return ['changed' => false, 'new' => []];
         }
@@ -235,7 +242,18 @@ final class Sync
             $f['uidvalidity'] = $st['uidvalidity'];
         }
 
-        $server = Imap::search($imap, $f['path']);
+        if ($f['role'] === 'archive' && Imap::isGmail($imap)) {
+            try {
+                $server = Imap::archived($imap, $f['path']);
+            } catch (\Horde_Imap_Client_Exception_ServerResponse $e) {
+                // Without the filter this folder would repeat the whole mailbox. Better to go without it than to lose the rest.
+                error_log('Gmail archive: ' . $e->getMessage() . ' ' . $e->details);
+                Db::exec('UPDATE folders SET pending=0, sig=?, checked_at=? WHERE id=?', [$sig, time(), $fid]);
+                return ['changed' => $changed, 'new' => []];
+            }
+        } else {
+            $server = Imap::search($imap, $f['path']);
+        }
         $onServer = array_fill_keys($server, true);
         $local = $gone = [];
         foreach (Db::all('SELECT uid,id,seen,flagged,answered FROM messages WHERE folder_id=?', [$fid]) as $r) {

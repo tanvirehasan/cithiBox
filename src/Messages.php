@@ -378,6 +378,10 @@ final class Messages
                         }
                         return;
                     }
+                    $gmail = Imap::isGmail($imap);
+                    if ($gmail) {
+                        $accRows = self::oneCopy($accRows);
+                    }
                     $dst = $target ?? (isset($moves[$op]) ? Sync::roleFolder($imap, $accId, $moves[$op]) : null);
                     foreach (self::group($accRows, 'folder_id') as $fid => $rs) {
                         if (isset($flags[$op])) {
@@ -385,8 +389,12 @@ final class Messages
                             $imap->store($rs[0]['path'], ['ids' => Imap::ids(array_column($rs, 'uid')), ($on ? 'add' : 'remove') => ["\\$col"]]);
                             $mid = array_column($rs, 'id');
                             Db::exec("UPDATE messages SET $col=$on WHERE id IN (" . Db::marks($mid) . ')', $mid);
+                            if ($gmail) {
+                                $h = array_column($rs, 'mid_hash');
+                                Db::exec("UPDATE messages SET $col=$on WHERE account_id=? AND mid_hash IN (" . Db::marks($h) . ')', [$accId, ...$h]);
+                            }
                         } elseif ($op === 'delete') {
-                            self::expunge($imap, $rs);
+                            self::expunge($imap, $accId, $rs);
                         } elseif ($fid !== (int) $dst['id']) {
                             foreach (self::move($imap, $acc, $rs, $dst) as $mid) {
                                 $undo[] = [$mid, $fid];
@@ -402,11 +410,33 @@ final class Messages
         return ['undo' => $undo];
     }
 
+    /**
+     * A Gmail message is listed once for each label it has. Acting on one of
+     * them is enough, and acting on all would strip labels nobody asked to
+     * remove. Inbox comes first, All Mail last.
+     */
+    private static function oneCopy(array $rows): array
+    {
+        $rank = fn($r) => ['inbox' => 0, 'archive' => 2][$r['role']] ?? 1;
+        $pick = [];
+        foreach ($rows as $r) {
+            $k = $r['mid_hash'];
+            if (!isset($pick[$k]) || $rank($r) < $rank($pick[$k])) {
+                $pick[$k] = $r;
+            }
+        }
+        return array_values($pick);
+    }
+
     /** Moves messages that share a folder. @return int[] ids that can be moved back */
     private static function move(Socket $imap, array $acc, array $rows, array $dst): array
     {
         $src = $rows[0]['path'];
-        $map = $imap->copy($src, $dst['path'], ['ids' => Imap::ids(array_column($rows, 'uid')), 'move' => true]);
+        $gmail = Imap::isGmail($imap);
+        $binned = fn($role) => in_array($role, ['trash', 'junk'], true);
+        // On Gmail, All Mail holds everything and cannot be left, and returning to the inbox must not cost a message its label.
+        $leave = !$gmail || $binned($rows[0]['role']) || ($rows[0]['role'] !== 'archive' && $dst['role'] !== 'inbox');
+        $map = $imap->copy($src, $dst['path'], ['ids' => Imap::ids(array_column($rows, 'uid')), 'move' => $leave]);
         $map = is_array($map) ? $map : [];
         $kept = [];
         $lost = false;
@@ -428,18 +458,37 @@ final class Messages
                 $lost = true;
             }
         }
+        if ($gmail) {
+            if ($binned($dst['role'])) {
+                // Binning takes every other label off too.
+                $h = array_column($rows, 'mid_hash');
+                Db::exec("DELETE m FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.account_id=? AND COALESCE(f.role,'') NOT IN (" . self::HIDDEN . ') AND m.mid_hash IN (' . Db::marks($h) . ')', [$acc['id'], ...$h]);
+            }
+            // What is left under other labels, and in the archive, is for the next sync to look at.
+            Db::exec("UPDATE folders SET sig='stale' WHERE account_id=? AND sig<>'' AND (id=? OR role='archive')", [$acc['id'], $rows[0]['folder_id']]);
+        }
         if ($lost) {
             Sync::quick($imap, $acc, (int) $dst['id']);
         }
         return $kept;
     }
 
-    /** Removes messages for good. */
-    public static function expunge(Socket $imap, array $rows): void
+    /** Removes messages that share a folder for good. */
+    public static function expunge(Socket $imap, int $accountId, array $rows): void
     {
-        $ids = Imap::ids(array_column($rows, 'uid'));
-        $imap->store($rows[0]['path'], ['ids' => $ids, 'add' => ['\\deleted']]);
-        $imap->expunge($rows[0]['path'], ['ids' => $ids]);
+        $path = $rows[0]['path'];
+        $uids = array_column($rows, 'uid');
+        if (Imap::isGmail($imap) && !in_array($rows[0]['role'], ['trash', 'junk'], true)) {
+            // Expunging under a label only takes the label off. From Trash it is really gone.
+            $trash = Sync::roleFolder($imap, $accountId, 'trash')['path'];
+            $map = $imap->copy($path, $trash, ['ids' => Imap::ids($uids), 'move' => true]);
+            [$path, $uids] = [$trash, is_array($map) ? array_values($map) : []];
+        }
+        if ($uids) {
+            $ids = Imap::ids($uids);
+            $imap->store($path, ['ids' => $ids, 'add' => ['\\deleted']]);
+            $imap->expunge($path, ['ids' => $ids]);
+        }
         $mid = array_column($rows, 'id');
         Db::exec('DELETE FROM messages WHERE id IN (' . Db::marks($mid) . ')', $mid);
     }

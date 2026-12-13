@@ -99,3 +99,26 @@ function cb_mailbox_info(bool $bangla = false): FakeImap
     cb_put($c, 'INBOX', 6 * 3600, ['From' => cb_addr($t('মাহবুব আলম', 'Mahbub Alam'), 'mahbub@customer.test'), 'To' => 'info@cithi.test', 'Subject' => cb_enc($t('লগইন করতে পারছি না', 'I cannot sign in'))], $t('পাসওয়ার্ড রিসেট করেও ঢুকতে পারছি না। সাহায্য করবেন?', 'I reset my password and still cannot get in. Can you help?'));
     return $c;
 }
+
+function cb_mailbox_gmail(string $me = 'demo@gmail.com'): FakeGmail
+{
+    $c = new FakeGmail();
+    $c->createMailbox('Work');
+    $c->createMailbox('Work/Trash'); // a label that only sounds like the real one
+    $put = function (array $boxes, float $ago, string $name, string $from, string $subject, string $text, array $flags = []) use ($c, $me) {
+        static $n = 0;
+        $n++;
+        $h = ['From' => cb_addr($name, $from), 'To' => $from === $me ? 'friend@bloom.test' : $me, 'Subject' => $subject, 'Message-ID' => "<gm$n@mail.gmail.test>"];
+        foreach ($boxes as $box) {
+            // Same text, same headers: one message under several labels.
+            cb_put($c, $box, $ago, $h, $text, $flags);
+        }
+    };
+    $put(['INBOX', 'Work'], 3600, 'Sadia Karim', 'sadia@karim.test', 'Budget for next year', 'The sheet is ready for you.');
+    $put(['INBOX'], 7200, 'GitHub', 'notifications@github.test', 'A new sign-in to your account', 'Was this you?');
+    $put([FakeGmail::ALL], 9 * 86400, 'Railway Tickets', 'tickets@rail.test', 'Your ticket to Sylhet', 'Coach KA, seat 14.', ['\\Seen']);
+    $put(['Work'], 12 * 86400, 'Imran Hossain', 'imran@delta.test', 'Signed agreement', 'The signed copy, for your records.', ['\\Seen']);
+    $put(['[Gmail]/Sent Mail'], 86400, 'Tanvir', $me, 'Lunch on Friday', 'Shall we say one?', ['\\Seen']);
+    $put(['[Gmail]/Spam'], 86400, 'Prize Desk', 'win@spam.test', 'Claim your prize', 'Click here.');
+    return $c;
+}

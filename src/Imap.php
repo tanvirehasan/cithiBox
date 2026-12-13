@@ -14,6 +14,8 @@ final class Imap
     /** Tests swap in an in-memory mailbox here: fn(string $username): Socket */
     public static ?\Closure $connector = null;
 
+    public const GMAIL = 'imap.gmail.com';
+
     public static function forAccount(array $acc): Socket
     {
         return self::open($acc['imap_host'], (int) $acc['imap_port'], $acc['imap_secure'], $acc['username'], Crypto::decrypt($acc['password_enc']), (bool) $acc['verify_cert']);
@@ -38,8 +40,33 @@ final class Imap
             $params['debug'] = CB_STORAGE . '/logs/imap.log';
         }
         $c = new Socket($params);
-        self::guard(fn() => $c->login());
+        try {
+            self::guard(fn() => $c->login());
+        } catch (AppError $e) {
+            if ($e->key === 'imap_auth' && $host === self::GMAIL) {
+                // Google explains itself in an alert: "Application-specific password required" and the like.
+                $why = (string) ($c->alerts_ob->getLast()->alert ?? '');
+                if ($why !== '') {
+                    error_log("Gmail: $why");
+                }
+                throw new AppError(preg_match('/IMAP.*disabled|not enabled for IMAP/i', $why) ? 'gmail_imap_off' : 'gmail_auth', mb_substr($why, 0, 400), 502);
+            }
+            throw $e;
+        }
+        if (self::isGmail($c)) {
+            // Ask for folder status with plain STATUS, as every mail app does, not the rarer LIST ... RETURN (STATUS).
+            $c->capability->remove('LIST-STATUS');
+        }
         return $c;
+    }
+
+    /**
+     * Gmail keeps one copy of a message and shows it under each of its labels,
+     * so moving, deleting and marking mail follow different rules there.
+     */
+    public static function isGmail(Socket $c): bool
+    {
+        return (bool) $c->capability->query('X-GM-EXT-1');
     }
 
     public static function tlsOptions(string $host, bool $verify): array
@@ -86,5 +113,19 @@ final class Imap
         }
         $r = $c->search($path, $q, ['results' => [H::SEARCH_RESULTS_MATCH]]);
         return $r['match']->ids;
+    }
+
+    /** @return int[] UIDs in Gmail's All Mail that we would not see in Inbox, Sent or Drafts: what Gmail calls archived. */
+    public static function archived(Socket $c, string $allMail): array
+    {
+        $q = new class extends \Horde_Imap_Client_Search_Query {
+            public function build($exts = [])
+            {
+                return ['charset' => null, 'exts' => [], 'exts_used' => [], 'query' => new \Horde_Imap_Client_Data_Format_List([
+                    'X-GM-RAW', new \Horde_Imap_Client_Data_Format_Astring('-in:inbox -in:sent -in:drafts'),
+                ])];
+            }
+        };
+        return $c->search($allMail, $q, ['results' => [H::SEARCH_RESULTS_MATCH]])['match']->ids;
     }
 }

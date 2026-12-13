@@ -26,6 +26,7 @@ define('CB_STORAGE', $dir);
 define('CB_CONFIG', "$dir/config.php");
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 require __DIR__ . '/FakeImap.php';
+require __DIR__ . '/FakeGmail.php';
 require __DIR__ . '/fixtures.php';
 
 /** Mailboxes live in a file between requests. */
@@ -34,10 +35,14 @@ $open = function (string $user) use ($dir): \FakeImap {
     if (!isset($live[$user])) {
         $file = "$dir/" . md5($user) . '.box';
         if (is_file($file)) {
-            $live[$user] = new \FakeImap();
+            $live[$user] = str_ends_with($user, '@gmail.com') ? new \FakeGmail() : new \FakeImap();
             $live[$user]->boxes = unserialize((string) file_get_contents($file), ['allowed_classes' => false]);
         } else {
-            $live[$user] = str_starts_with($user, 'info') ? \cb_mailbox_info() : \cb_mailbox();
+            $live[$user] = match (true) {
+                str_ends_with($user, '@gmail.com') => \cb_mailbox_gmail($user),
+                str_starts_with($user, 'info') => \cb_mailbox_info(),
+                default => \cb_mailbox(),
+            };
         }
         register_shutdown_function(fn() => file_put_contents($file, serialize($live[$user]->boxes)));
     }

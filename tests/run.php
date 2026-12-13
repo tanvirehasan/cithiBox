@@ -16,9 +16,13 @@ define('CB_STORAGE', $tmp);
 define('CB_CONFIG', "$tmp/config.php");
 require_once dirname(__DIR__) . '/src/bootstrap.php';
 require __DIR__ . '/FakeImap.php';
+require __DIR__ . '/FakeGmail.php';
 require __DIR__ . '/fixtures.php';
 
 register_shutdown_function(function () use ($tmp, $cfg) {
+    if (error_get_last()) {
+        echo "\nstopped early:\n" . @file_get_contents("$tmp/logs/app.log");
+    }
     Db::pdo()->exec("DROP DATABASE IF EXISTS `{$cfg['db']['name']}`");
     $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($tmp, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($it as $f) {
@@ -228,6 +232,82 @@ check('sent reply joins the conversation', Db::val("SELECT m.thread_id=(SELECT t
 echo "contacts\n";
 check('suggest by Bangla name', array_column(Contacts::suggest('রাফি'), 'e'), ['rafi@padmatraders.test']);
 check('own address is not suggested', Contacts::suggest('tanvir@cithi'), []);
+
+echo "gmail\n";
+check('gmail address', Accounts::detect('demo@gmail.com')['imap_host'], Imap::GMAIL);
+check('own domain at Google', Accounts::detect('someone@company.test', true)['smtp_host'], 'smtp.gmail.com');
+$gm = \cb_mailbox_gmail();
+Imap::$connector = fn($user) => $gm;
+$g = Accounts::save(['email' => 'Demo@gmail.com', 'password' => 'abcd efgh ijkl mnop'] + Accounts::detect('demo@gmail.com'));
+$G = (int) $g['id'];
+check('App Password is stored without its spaces', Crypto::decrypt(Accounts::get($G)['password_enc']), 'abcdefghijklmnop');
+fully($G);
+$v = fn(string $view, array $more = []) => array_column(Messages::list(['view' => $view, 'account' => $G] + $more)['rows'], 'subject');
+$ids = fn(string $view, string $subject, array $more = []) => find(Messages::list(['view' => $view, 'account' => $G] + $more), $subject)['ids'] ?? [];
+$folder = fn(string $path) => (int) Db::val('SELECT id FROM folders WHERE account_id=? AND path=?', [$G, $path]);
+check('roles', Db::col('SELECT role FROM folders WHERE account_id=? AND selectable=1 AND role IS NOT NULL ORDER BY role', [$G]), ['archive', 'drafts', 'inbox', 'junk', 'sent', 'trash']);
+check('a label called Trash is only a label', Db::val("SELECT role FROM folders WHERE id=?", [$folder('Work/Trash')]), null);
+check('archive holds what left the inbox', $v('archive'), ['Your ticket to Sylhet', 'Signed agreement']);
+check('archived mail can be found', $v('search', ['q' => 'sylhet']), ['Your ticket to Sylhet']);
+check('labelled mail is listed once', $v('search', ['q' => 'budget']), ['Budget for next year']);
+check('labelled mail counts as one message', find(Messages::list(['view' => 'search', 'account' => $G, 'q' => 'budget']), 'Budget')['count'], 1);
+
+Messages::act('read', $ids('inbox', 'Budget'));
+check('read under one label is read under all', (int) Db::val("SELECT COUNT(*) FROM messages WHERE account_id=? AND subject LIKE 'Budget%' AND seen=0", [$G]), 0);
+
+$res = Messages::act('archive', $ids('search', 'Budget', ['q' => 'budget']));
+check('archiving keeps the label', $gm->labels('Budget'), ['Work', \FakeGmail::ALL]);
+check('archived at once', [$v('inbox'), in_array('Budget for next year', $v('archive'), true)], [['A new sign-in to your account'], true]);
+fully($G);
+check('still so after a sync', [count($v('inbox')), count($v('archive')), $v('folder', ['folder' => $folder('Work')])], [1, 3, ['Budget for next year', 'Signed agreement']]);
+Messages::act('restore', [], $res);
+fully($G);
+check('undo puts it back in the inbox', [$gm->labels('Budget'), count($v('archive'))], [['INBOX', 'Work', \FakeGmail::ALL], 2]);
+
+Messages::act('inbox', $ids('folder', 'Signed', ['folder' => $folder('Work')]));
+Sync::account(Accounts::get($G));
+check('back to the inbox keeps the label', [$gm->labels('Signed'), in_array('Signed agreement', $v('folder', ['folder' => $folder('Work')]), true)], [['INBOX', 'Work', \FakeGmail::ALL], true]);
+Messages::act('move', $ids('archive', 'Sylhet'), ['folder' => $folder('Work')]);
+Sync::account(Accounts::get($G));
+check('filing archived mail adds a label', [$gm->labels('Sylhet'), in_array('Your ticket to Sylhet', $v('archive'), true)], [['Work', \FakeGmail::ALL], true]);
+
+$res = Messages::act('trash', $ids('inbox', 'Budget'));
+check('deleting takes it out of every label', [$gm->labels('Budget'), $v('search', ['q' => 'budget']), $v('trash')], [['[Gmail]/Trash'], [], ['Budget for next year']]);
+Messages::act('restore', [], $res);
+check('undo brings it back from the trash', [$gm->labels('Budget'), count($ids('inbox', 'Budget'))], [['INBOX', \FakeGmail::ALL], 1]);
+$gm->uidplus = false;
+Messages::act('trash', $ids('search', 'Signed', ['q' => 'signed']));
+$gm->uidplus = true;
+check('deleting from a search, three copies, no UIDPLUS', [$gm->labels('Signed'), $v('trash')], [['[Gmail]/Trash'], ['Signed agreement']]);
+Messages::act('delete', $ids('trash', 'Signed'));
+check('delete forever', $gm->labels('Signed'), []);
+Messages::act('inbox', $ids('junk', 'Claim'));
+check('not spam leaves the spam folder', $gm->labels('Claim'), ['INBOX', \FakeGmail::ALL]);
+
+$d = Mailer::saveDraft(['account' => $G, 'to' => [], 'subject' => 'Plan A', 'html' => 'x'])['draft'];
+$d = Mailer::saveDraft(['account' => $G, 'to' => [], 'subject' => 'Plan B', 'html' => 'x', 'draft' => $d])['draft'];
+check('old draft copies leave nothing behind', [$gm->labels('Plan A'), $gm->labels('Plan B')], [[], [\FakeGmail::ALL, '[Gmail]/Drafts']]);
+Mailer::$deliver = function ($m) use ($gm) { $gm->put('[Gmail]/Sent Mail', $m->getSentMIMEMessage(), ['\\Seen']); }; // as Gmail does
+$r = Mailer::send(['account' => $G, 'to' => [['n' => '', 'e' => 'sadia@karim.test']], 'subject' => 'Plan B', 'html' => 'x', 'draft' => $d]);
+check('sent mail is listed once, straight away', [$r['warning'], $gm->labels('Plan B'), count(array_keys($v('sent'), 'Plan B', true))], [null, [\FakeGmail::ALL, '[Gmail]/Sent Mail'], 1]);
+
+$gm->raw = false;
+Db::exec("UPDATE folders SET sig='stale' WHERE account_id=?", [$G]);
+\cb_put($gm, 'INBOX', 5, ['From' => 'a@x.test', 'To' => 'demo@gmail.com', 'Subject' => 'After a refusal'], 'hi');
+$n = count($v('archive'));
+$r = fully($G);
+check('if Google refuses the archive search, the rest still works', [$r['done'], in_array('After a refusal', $v('inbox'), true), count($v('archive'))], [true, true, $n]);
+$gm->raw = true;
+file_put_contents("$tmp/logs/app.log", '');
+unset($gm->boxes['[Gmail]/Trash']);
+fully($G);
+try {
+    Messages::act('trash', $ids('inbox', 'A new sign-in'));
+    check('hidden Trash is reported', false);
+} catch (AppError $e) {
+    check('hidden Trash is reported', [$e->key, $e->detail, isset($gm->boxes['Trash'])], ['gmail_folder_hidden', 'Trash', false]);
+}
+Imap::$connector = fn($user) => $box;
 
 echo "removing an account\n";
 Accounts::delete($A);

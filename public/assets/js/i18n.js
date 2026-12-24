@@ -306,7 +306,7 @@ const D = {
   // errors
   err_server: ['কিছু একটা গোলমাল হয়েছে। আবার চেষ্টা করুন; না হলে storage/logs/app.log দেখুন।', 'Something went wrong. Try again, or check storage/logs/app.log.'],
   err_offline: ['cithiBox সার্ভারে পৌঁছানো যাচ্ছে না। Apache চালু আছে কি না দেখুন।', 'cithiBox cannot be reached. Check that Apache is running.'],
-  err_db_unavailable: ['MySQL চালু নেই। XAMPP থেকে চালু করুন।', 'MySQL is not running. Start it in XAMPP.'],
+  err_db_unavailable: ['cithiBox তার storage ফোল্ডারে লিখতে পারছে না। ফোল্ডারের অনুমতি আর ডিস্কে জায়গা আছে কি না দেখুন।', 'cithiBox cannot write to its storage folder. Check its permissions and the free disk space.'],
   err_busy: ['মেইলবক্স ব্যস্ত। একটু পরে আবার করুন।', 'The mailbox is busy. Try again in a moment.'],
   err_setup_key: ['এটি config.php-এর সেটআপ কী নয়।', 'That is not the setup key in config.php.'],
   err_setup_closed: ['এখন পাসওয়ার্ড ঠিক করা যাবে না। পাতাটি রিলোড করুন।', 'A password cannot be chosen now. Reload the page.'],

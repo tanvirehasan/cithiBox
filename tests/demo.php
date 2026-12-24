@@ -2,7 +2,7 @@
 // The whole app on made-up mail: nothing is fetched, nothing is sent.
 //   php -S 127.0.0.1:8099 -t public tests/demo.php
 // Sign in with the password demo1234.
-// Uses its own database (cithibox_demo) and a folder in the system temp directory.
+// Keeps its data in a folder in the system temp directory.
 declare(strict_types=1);
 
 namespace CithiBox;
@@ -21,7 +21,6 @@ if (!in_array($path, ['/', '/index.php', '/api.php'], true)) {
 $dir = sys_get_temp_dir() . '/cithibox_demo';
 @mkdir($dir);
 $cfg = require dirname(__DIR__) . (is_file(dirname(__DIR__) . '/config.php') ? '/config.php' : '/config.sample.php');
-$cfg['db']['name'] = 'cithibox_demo';
 file_put_contents("$dir/config.php", '<?php return ' . var_export($cfg, true) . ';');
 define('CB_STORAGE', $dir);
 define('CB_CONFIG', "$dir/config.php");

@@ -171,7 +171,7 @@ final class Auth
     {
         $now = time();
         Db::exec('DELETE FROM login_fails WHERE t < ?', [$now - self::LOCK_SECONDS]);
-        Db::exec('INSERT INTO login_fails (client, n, t) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE n = n + 1, t = VALUES(t)', [self::client(), $now]);
+        Db::exec('INSERT INTO login_fails (client, n, t) VALUES (?, 1, ?) ON CONFLICT DO UPDATE SET n = n + 1, t = excluded.t', [self::client(), $now]);
         if ((int) Db::val('SELECT n FROM login_fails WHERE client=?', [self::client()]) > self::MAX_FAILS) {
             throw new AppError('login_locked', (string) intdiv(self::LOCK_SECONDS, 60), 429);
         }

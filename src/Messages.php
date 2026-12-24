@@ -5,7 +5,7 @@ namespace CithiBox;
 
 use Horde_Imap_Client_Socket as Socket;
 
-/** Lists, searches and acts on mail. Reads come from MySQL, writes go to the server first. */
+/** Lists, searches and acts on mail. Reads come from the database, writes go to the server first. */
 final class Messages
 {
     private const HIDDEN = "'trash','junk'";
@@ -84,7 +84,7 @@ final class Messages
         $total = (int) Db::val("SELECT COUNT(DISTINCT $key) FROM messages m $join WHERE $w", $args);
         $page = min($page, max(1, (int) ceil($total / $size)));
         $groups = Db::all(
-            "SELECT $key g, MAX(m.date_ts) d, GROUP_CONCAT(m.id ORDER BY m.date_ts, m.id) ids
+            "SELECT $key g, MAX(m.date_ts) d, GROUP_CONCAT(m.id) ids
              FROM messages m $join WHERE $w GROUP BY $key ORDER BY d DESC, g DESC LIMIT $size OFFSET " . ($page - 1) * $size,
             $args
         );
@@ -116,6 +116,7 @@ final class Messages
             if (!$mine) {
                 continue;
             }
+            $ids = array_column($mine, 'id'); // oldest first
             $last = end($mine);
             // The conversation as it will open: without binned or junk copies, unless that is what we are looking at.
             $hiddenView = in_array($last['role'], ['trash', 'junk'], true);
@@ -187,7 +188,10 @@ final class Messages
         $args = [];
         $join = '';
         $in = $everywhere;
-        $like = fn(string $s) => '%' . addcslashes($s, '%_\\') . '%';
+        $contains = function (string $text, string ...$cols) use (&$where, &$args) {
+            [$where[], $v] = Db::contains($text, ...$cols);
+            array_push($args, ...$v);
+        };
         foreach (array_slice($tokens, 0, 12) as $t) {
             $op = strtolower($t[1] ?? '');
             $v = ($t[3] ?? '') !== '' ? $t[3] : $t[2];
@@ -197,16 +201,13 @@ final class Messages
             $lv = strtolower($v);
             switch ($op) {
                 case 'from':
-                    $where[] = '(m.from_email LIKE ? OR m.from_name LIKE ?)';
-                    array_push($args, $like($v), $like($v));
+                    $contains($v, 'm.from_email', 'm.from_name');
                     break;
                 case 'to':
-                    $where[] = 'm.addr_json LIKE ?';
-                    $args[] = $like($v);
+                    $contains($v, 'm.addr_json');
                     break;
                 case 'subject':
-                    $where[] = 'm.subject LIKE ?';
-                    $args[] = $like($v);
+                    $contains($v, 'm.subject');
                     break;
                 case 'has':
                     $where[] = 'm.has_attach=1';
@@ -230,8 +231,7 @@ final class Messages
                         $v = "$op:$v"; // "10:30" and the like are ordinary text
                     }
                     $join = 'LEFT JOIN message_text x ON x.message_id=m.id';
-                    $where[] = '(m.subject LIKE ? OR m.from_name LIKE ? OR m.from_email LIKE ? OR m.addr_json LIKE ? OR x.body LIKE ?)';
-                    array_push($args, ...array_fill(0, 5, $like($v)));
+                    $contains($v, 'm.subject', 'm.from_name', 'm.from_email', 'm.addr_json', 'x.body');
             }
         }
         $where[] = $in;
@@ -451,7 +451,7 @@ final class Messages
             }
             Db::exec('DELETE FROM messages WHERE folder_id=? AND uid=? AND id<>?', [$dst['id'], $uid, $r['id']]);
             if ($uid && $dst['selectable']) {
-                Db::exec('UPDATE messages SET folder_id=?, uid=?, draft=IF(?,draft,0) WHERE id=?', [$dst['id'], $uid, (int) ($dst['role'] === 'drafts'), $r['id']]);
+                Db::exec('UPDATE messages SET folder_id=?, uid=?, draft=CASE WHEN ? THEN draft ELSE 0 END WHERE id=?', [$dst['id'], $uid, (int) ($dst['role'] === 'drafts'), $r['id']]);
                 $kept[] = (int) $r['id'];
             } else {
                 Db::exec('DELETE FROM messages WHERE id=?', [$r['id']]);
@@ -462,7 +462,7 @@ final class Messages
             if ($binned($dst['role'])) {
                 // Binning takes every other label off too.
                 $h = array_column($rows, 'mid_hash');
-                Db::exec("DELETE m FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.account_id=? AND COALESCE(f.role,'') NOT IN (" . self::HIDDEN . ') AND m.mid_hash IN (' . Db::marks($h) . ')', [$acc['id'], ...$h]);
+                Db::exec("DELETE FROM messages WHERE account_id=? AND folder_id IN (SELECT id FROM folders WHERE COALESCE(role,'') NOT IN (" . self::HIDDEN . ')) AND mid_hash IN (' . Db::marks($h) . ')', [$acc['id'], ...$h]);
             }
             // What is left under other labels, and in the archive, is for the next sync to look at.
             Db::exec("UPDATE folders SET sig='stale' WHERE account_id=? AND sig<>'' AND (id=? OR role='archive')", [$acc['id'], $rows[0]['folder_id']]);

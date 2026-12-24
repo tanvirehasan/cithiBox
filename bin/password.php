@@ -47,7 +47,7 @@ try {
 } catch (AppError $e) {
     fwrite(STDERR, match ($e->key) {
         'password_short' => 'Use at least 8 characters. Nothing was changed.',
-        'db_unavailable' => 'cithiBox cannot reach MySQL. Check that it is running and that config.php is right.',
+        'db_unavailable' => 'cithiBox cannot use its storage folder. Check that this user may write to it, and that the PHP extension pdo_sqlite is on.',
         default => "That did not work: $e->key $e->detail",
     } . "\n");
     exit(1);

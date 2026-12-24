@@ -13,7 +13,7 @@ array_map(function ($d) {
     $p = CB_STORAGE . $d;
     is_dir($p) || @mkdir($p, 0700, true);
     is_file("$p/index.html") || @file_put_contents("$p/index.html", '');
-}, ['', '/logs', '/uploads', '/sessions']);
+}, ['', '/logs', '/uploads', '/sessions', '/locks']);
 is_file(CB_STORAGE . '/probe.txt') || @file_put_contents(CB_STORAGE . '/probe.txt', "cithibox-probe\nIf you can read this in a browser, the web server shows cithiBox's private files to anyone.\n");
 
 // The IMAP library still triggers PHP 8 deprecation notices; they are not ours to act on.

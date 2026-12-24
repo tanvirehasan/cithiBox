@@ -1,6 +1,6 @@
 # cithiBox
 
-A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain PHP and MySQL, no build step, runs on XAMPP or ordinary PHP hosting. The interface is in English, and can be switched to Bangla in the settings.
+A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain PHP and SQLite, no database server, no build step, runs on XAMPP or ordinary PHP hosting. The interface is in English, and can be switched to Bangla in the settings.
 
 ![Inbox with two accounts, showing made-up mail](docs/screenshot.png)
 
@@ -15,8 +15,7 @@ A self-hosted mail cockpit: every mailbox you own in one Gmail-like inbox. Plain
 
 ## Requirements
 
-- PHP 8.1 or newer (developed on 8.2) with `openssl`, `pdo_mysql`, `mbstring`, `iconv`, `fileinfo` and `sodium`. XAMPP ships `sodium` switched off: remove the `;` before `extension=sodium` in `php.ini` and restart Apache.
-- MySQL or MariaDB
+- PHP 8.1 or newer (developed on 8.2) with `openssl`, `pdo_sqlite`, `mbstring`, `iconv`, `fileinfo` and `sodium`. XAMPP ships `sodium` switched off: remove the `;` before `extension=sodium` in `php.ini` and restart Apache.
 - Apache with `mod_rewrite` and `AllowOverride All`
 - [Composer](https://getcomposer.org/)
 
@@ -29,7 +28,7 @@ composer install --no-dev
 ```
 
 1. Put the folder in your web root (`htdocs` on XAMPP).
-2. Copy `config.sample.php` to `config.php`. Write a phrase of your own, 10 characters or more, as `setup_key`. Change the database settings if MySQL is not on `127.0.0.1` as `root` without a password. The database is created on first use.
+2. Copy `config.sample.php` to `config.php`. Write a phrase of your own, 10 characters or more, as `setup_key`.
 3. Open `http://localhost/cithiBox/`, type the setup key, choose your password, and add your first mailbox.
 
 Only someone who can edit `config.php` knows the setup key, so nobody can claim a fresh install from the web. Each key works once.
@@ -66,7 +65,7 @@ Microsoft does not let every mailbox send through other apps. If yours is refuse
 
 ## Before you rely on it
 
-- **Your mail stays on the mail server.** cithiBox keeps a copy in MySQL. Deleting or moving a message here does the same on the server.
+- **Your mail stays on the mail server.** cithiBox keeps a copy in `storage/`, in one SQLite file. Deleting or moving a message here does the same on the server.
 - **Back up `storage/key.php`.** It encrypts the saved mailbox passwords. Without it you have to enter them again.
 - **On the internet, follow [Putting it on a server](#putting-it-on-a-server)**: its own subdomain, the web root at `public/`, and HTTPS.
 - It is built for one owner, not for several users.
@@ -80,7 +79,7 @@ cithiBox holds the keys to every mailbox you connect, so set it up with care.
 
 1. **Give it its own subdomain**, such as `mail.example.com`, and point the subdomain's document root at the `public/` folder. Keep everything else outside the web root. On cPanel: Domains → Create A New Domain, untick "Share document root", and enter for example `/home/USER/cithiBox/public`.
 2. **Copy the code** with `git clone` over SSH, or upload a zip. Run `composer install --no-dev`, or upload the `vendor/` folder with the rest. Do not copy `config.php` or `storage/` from another machine.
-3. **Create a database and a user** (cPanel → MySQL Databases), give the user all privileges on it, and enter both in `config.php` (copied from `config.sample.php`). On shared hosting the database must exist before the first visit. Write a setup key there too.
+3. **Copy `config.sample.php` to `config.php`** and write a setup key there. There is no database to create: the web server only has to be able to write to `storage/`, which should be on a local disk, not a network share.
 4. **Turn on HTTPS and force it** (cPanel → SSL/TLS Status for AutoSSL, and Domains → Force HTTPS Redirect).
 5. **Choose a password right away.** Open the site, type the setup key from `config.php`, and choose your password. Or run `php bin/password.php` in a terminal, as the site's own user (cPanel → Terminal, or SSH as the cPanel user), never as root: the files it creates would not be writable for the site. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
 6. **Fetch mail in the background** with a cron job every five minutes:
@@ -88,7 +87,7 @@ cithiBox holds the keys to every mailbox you connect, so set it up with care.
    Use the PHP binary your host names for the command line, for example `/usr/local/bin/php` or `/opt/cpanel/ea-php82/root/usr/bin/php`.
 7. **Check that outgoing mail can leave.** Many hosts block PHP from opening ports 465 and 587 to other servers (WHM → Security Center → SMTP Restrictions, or a CSF firewall). Reading needs port 993 to the mail servers.
 8. **For Outlook**, add `https://mail.example.com/oauth.html` as a redirect URI in your app registration, under Mobile and desktop applications.
-9. **Back up** the database and `storage/key.php` together. One is useless without the other.
+9. **Back up the whole `storage/` folder**: the mail store (`mail-….sqlite`, with its `-wal` file if there is one) and `key.php`, which unlocks the saved passwords. Copy it while cithiBox is not in use. Anyone who has both can read your mail and your mailbox passwords, so keep the copy private.
 
 Check afterwards that these addresses give an error and never a file: `/storage/key.php`, `/storage/sessions/`, `/config.php`, `/composer.json`, `/vendor/autoload.php`. With the document root at `public/` they do not exist at all. If you cannot change the document root and install cithiBox inside `public_html`, the `.htaccess` files must be honoured (Apache with `AllowOverride All`), or these files are exposed. cithiBox shows a red warning when it can tell.
 
@@ -121,15 +120,15 @@ php /path/to/cithiBox/bin/sync.php
 ## Development
 
 ```
-php tests/run.php                                 # backend tests, in their own database
+php tests/run.php                                 # backend tests, in a temporary folder
 php -S 127.0.0.1:8099 -t public tests/demo.php    # the whole app on made-up mail, password demo1234
 ```
 
-Neither one connects to a mail server. Both need MySQL.
+Neither one connects to a mail server.
 
 | File | Purpose |
 |---|---|
-| `src/Sync.php` | IMAP to MySQL, conversation threading |
+| `src/Sync.php` | IMAP to the local store, conversation threading |
 | `src/Messages.php` | Lists, search, archive, delete, move |
 | `src/Body.php` | Message text and attachments |
 | `src/Mailer.php` | Drafts and sending |

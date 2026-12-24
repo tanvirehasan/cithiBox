@@ -5,192 +5,172 @@ namespace CithiBox;
 
 final class Schema
 {
-    private const VERSION = 4;
+    private const VERSION = 1;
 
     public static function ensure(): void
     {
-        try {
-            $v = (int) Db::val("SELECT v FROM settings WHERE k='schema_version'");
-        } catch (\PDOException) {
-            $v = 0;
-        }
-        if ($v >= self::VERSION) {
+        if (self::version() >= self::VERSION) {
             return;
         }
-        foreach (self::tables() as $sql) {
-            Db::pdo()->exec($sql);
-        }
-        if ($v === 1) {
-            self::addColumn("ALTER TABLE accounts ADD COLUMN auth VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT 'password' AFTER username");
-        }
-        if ($v > 0) {
-            Db::exec("DELETE FROM settings WHERE k='login_fails'"); // the old count was shared by everybody
-        }
-        Settings::set('schema_version', self::VERSION);
+        Db::tx(function () {
+            if (self::version() < self::VERSION) { // another request may have done it while this one waited
+                foreach (self::tables() as $sql) {
+                    Db::pdo()->exec($sql);
+                }
+                Db::pdo()->exec('PRAGMA user_version=' . self::VERSION);
+            }
+        });
     }
 
-    private static function addColumn(string $sql): void
+    private static function version(): int
     {
-        try {
-            Db::pdo()->exec($sql);
-        } catch (\PDOException $e) {
-            if (($e->errorInfo[1] ?? 0) !== 1060) { // already there: another request upgraded at the same moment
-                throw $e;
-            }
-        }
+        return (int) Db::val('PRAGMA user_version');
     }
 
     private static function tables(): array
     {
-        $o = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci ROW_FORMAT=DYNAMIC';
+        // AUTOINCREMENT where ids appear in addresses and undo lists: a number is never given out twice.
         return [
-            "CREATE TABLE IF NOT EXISTS settings (
-                k VARCHAR(64) CHARACTER SET ascii PRIMARY KEY,
-                v MEDIUMTEXT NOT NULL
-            ) $o",
+            'CREATE TABLE settings (
+                k TEXT PRIMARY KEY,
+                v TEXT NOT NULL
+            ) WITHOUT ROWID',
 
-            "CREATE TABLE IF NOT EXISTS accounts (
-                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                email VARCHAR(190) NOT NULL UNIQUE,
-                name VARCHAR(190) NOT NULL DEFAULT '',
-                color CHAR(7) NOT NULL DEFAULT '#0b57d0',
-                username VARCHAR(190) NOT NULL,
-                auth VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT 'password',
+            "CREATE TABLE accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL DEFAULT '',
+                color TEXT NOT NULL DEFAULT '#0b57d0',
+                username TEXT NOT NULL,
+                auth TEXT NOT NULL DEFAULT 'password',
                 password_enc TEXT NOT NULL,
-                imap_host VARCHAR(190) NOT NULL,
-                imap_port SMALLINT UNSIGNED NOT NULL DEFAULT 993,
-                imap_secure VARCHAR(8) NOT NULL DEFAULT 'ssl',
-                smtp_host VARCHAR(190) NOT NULL,
-                smtp_port SMALLINT UNSIGNED NOT NULL DEFAULT 465,
-                smtp_secure VARCHAR(8) NOT NULL DEFAULT 'ssl',
-                verify_cert TINYINT(1) NOT NULL DEFAULT 1,
-                signature MEDIUMTEXT NULL,
-                position INT NOT NULL DEFAULT 0,
-                folders_at INT UNSIGNED NOT NULL DEFAULT 0,
-                synced_at INT UNSIGNED NOT NULL DEFAULT 0,
-                sync_error VARCHAR(500) NOT NULL DEFAULT '',
-                created_at INT UNSIGNED NOT NULL
-            ) $o",
+                imap_host TEXT NOT NULL,
+                imap_port INTEGER NOT NULL DEFAULT 993,
+                imap_secure TEXT NOT NULL DEFAULT 'ssl',
+                smtp_host TEXT NOT NULL,
+                smtp_port INTEGER NOT NULL DEFAULT 465,
+                smtp_secure TEXT NOT NULL DEFAULT 'ssl',
+                verify_cert INTEGER NOT NULL DEFAULT 1,
+                signature TEXT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                folders_at INTEGER NOT NULL DEFAULT 0,
+                synced_at INTEGER NOT NULL DEFAULT 0,
+                sync_error TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            )",
 
-            "CREATE TABLE IF NOT EXISTS folders (
-                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                account_id INT UNSIGNED NOT NULL,
-                path VARCHAR(500) COLLATE utf8mb4_bin NOT NULL,
-                path_hash CHAR(32) CHARACTER SET ascii NOT NULL,
-                name VARCHAR(255) NOT NULL,
-                delimiter VARCHAR(4) NOT NULL DEFAULT '.',
-                role VARCHAR(16) CHARACTER SET ascii NULL,
-                selectable TINYINT(1) NOT NULL DEFAULT 1,
-                uidvalidity BIGINT UNSIGNED NOT NULL DEFAULT 0,
-                total INT UNSIGNED NOT NULL DEFAULT 0,
-                pending INT UNSIGNED NOT NULL DEFAULT 0,
-                sig VARCHAR(190) CHARACTER SET ascii NOT NULL DEFAULT '',
-                checked_at INT UNSIGNED NOT NULL DEFAULT 0,
-                UNIQUE KEY u_path (account_id, path_hash),
-                KEY k_role (role),
-                CONSTRAINT fk_folder_acc FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            ) $o",
+            "CREATE TABLE folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                path_hash TEXT NOT NULL,
+                name TEXT NOT NULL COLLATE NOCASE,
+                delimiter TEXT NOT NULL DEFAULT '.',
+                role TEXT NULL,
+                selectable INTEGER NOT NULL DEFAULT 1,
+                uidvalidity INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                pending INTEGER NOT NULL DEFAULT 0,
+                sig TEXT NOT NULL DEFAULT '',
+                checked_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (account_id, path_hash)
+            )",
 
-            "CREATE TABLE IF NOT EXISTS threads (
-                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                account_id INT UNSIGNED NOT NULL,
-                CONSTRAINT fk_thread_acc FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            ) $o",
+            'CREATE TABLE threads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+            )',
+            'CREATE INDEX threads_account ON threads (account_id)',
 
             // Every Message-ID seen so far, whether we hold the message or only a reference to it.
-            "CREATE TABLE IF NOT EXISTS thread_refs (
-                account_id INT UNSIGNED NOT NULL,
-                ref_hash CHAR(32) CHARACTER SET ascii NOT NULL,
-                thread_id BIGINT UNSIGNED NOT NULL,
-                PRIMARY KEY (account_id, ref_hash),
-                KEY k_thread (thread_id),
-                CONSTRAINT fk_ref_acc FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            ) $o",
+            'CREATE TABLE thread_refs (
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                ref_hash TEXT NOT NULL,
+                thread_id INTEGER NOT NULL,
+                PRIMARY KEY (account_id, ref_hash)
+            ) WITHOUT ROWID',
+            'CREATE INDEX refs_thread ON thread_refs (thread_id)',
 
-            "CREATE TABLE IF NOT EXISTS messages (
-                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                account_id INT UNSIGNED NOT NULL,
-                folder_id INT UNSIGNED NOT NULL,
-                uid BIGINT UNSIGNED NOT NULL,
-                thread_id BIGINT UNSIGNED NOT NULL,
-                mid_hash CHAR(32) CHARACTER SET ascii NOT NULL,
+            "CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL,
+                folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+                uid INTEGER NOT NULL,
+                thread_id INTEGER NOT NULL,
+                mid_hash TEXT NOT NULL,
+                date_ts INTEGER NOT NULL,
+                size INTEGER NOT NULL DEFAULT 0,
+                seen INTEGER NOT NULL DEFAULT 0,
+                flagged INTEGER NOT NULL DEFAULT 0,
+                answered INTEGER NOT NULL DEFAULT 0,
+                draft INTEGER NOT NULL DEFAULT 0,
+                has_attach INTEGER NOT NULL DEFAULT 0,
+                subject TEXT NOT NULL,
+                from_name TEXT NOT NULL DEFAULT '',
+                from_email TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+                snippet TEXT NOT NULL DEFAULT '',
+                addr_json TEXT NOT NULL,
                 message_id TEXT NOT NULL,
                 in_reply_to TEXT NOT NULL,
                 refs TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                from_name VARCHAR(255) NOT NULL DEFAULT '',
-                from_email VARCHAR(255) NOT NULL DEFAULT '',
-                addr_json MEDIUMTEXT NOT NULL,
-                date_ts INT UNSIGNED NOT NULL,
-                size INT UNSIGNED NOT NULL DEFAULT 0,
-                seen TINYINT(1) NOT NULL DEFAULT 0,
-                flagged TINYINT(1) NOT NULL DEFAULT 0,
-                answered TINYINT(1) NOT NULL DEFAULT 0,
-                draft TINYINT(1) NOT NULL DEFAULT 0,
-                has_attach TINYINT(1) NOT NULL DEFAULT 0,
-                snippet VARCHAR(300) NOT NULL DEFAULT '',
-                UNIQUE KEY u_uid (folder_id, uid),
-                KEY k_list (folder_id, thread_id, date_ts),
-                KEY k_unread (folder_id, seen, thread_id),
-                KEY k_flag (flagged, folder_id),
-                KEY k_thread (thread_id),
-                KEY k_mid (account_id, mid_hash),
-                CONSTRAINT fk_msg_folder FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
-            ) $o",
+                UNIQUE (folder_id, uid)
+            )",
+            'CREATE INDEX msg_list ON messages (folder_id, thread_id, date_ts)',
+            'CREATE INDEX msg_unread ON messages (folder_id, thread_id) WHERE seen=0',
+            'CREATE INDEX msg_flagged ON messages (folder_id) WHERE flagged=1',
+            'CREATE INDEX msg_thread ON messages (thread_id)',
+            'CREATE INDEX msg_mid ON messages (account_id, mid_hash)',
 
             // Kept apart from messages so list queries never drag body text along.
-            "CREATE TABLE IF NOT EXISTS message_text (
-                message_id BIGINT UNSIGNED PRIMARY KEY,
-                body MEDIUMTEXT NOT NULL,
-                CONSTRAINT fk_text_msg FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-            ) $o",
+            'CREATE TABLE message_text (
+                message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                body TEXT NOT NULL
+            )',
 
-            "CREATE TABLE IF NOT EXISTS bodies (
-                message_id BIGINT UNSIGNED PRIMARY KEY,
-                html LONGTEXT NOT NULL,
-                plain LONGTEXT NOT NULL,
-                parts MEDIUMTEXT NOT NULL,
-                CONSTRAINT fk_body_msg FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-            ) $o",
+            'CREATE TABLE bodies (
+                message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                html TEXT NOT NULL,
+                plain TEXT NOT NULL,
+                parts TEXT NOT NULL
+            )',
 
-            "CREATE TABLE IF NOT EXISTS contacts (
-                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                email VARCHAR(190) NOT NULL UNIQUE,
-                name VARCHAR(255) NOT NULL DEFAULT '',
-                sent_count INT UNSIGNED NOT NULL DEFAULT 0,
-                recv_count INT UNSIGNED NOT NULL DEFAULT 0,
-                last_ts INT UNSIGNED NOT NULL DEFAULT 0,
-                trust_images TINYINT(1) NOT NULL DEFAULT 0
-            ) $o",
+            "CREATE TABLE contacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                name TEXT NOT NULL DEFAULT '',
+                sent_count INTEGER NOT NULL DEFAULT 0,
+                recv_count INTEGER NOT NULL DEFAULT 0,
+                last_ts INTEGER NOT NULL DEFAULT 0,
+                trust_images INTEGER NOT NULL DEFAULT 0
+            )",
 
-            "CREATE TABLE IF NOT EXISTS uploads (
-                token CHAR(32) CHARACTER SET ascii PRIMARY KEY,
-                name VARCHAR(255) NOT NULL,
-                mime VARCHAR(190) NOT NULL,
-                size INT UNSIGNED NOT NULL,
-                created_at INT UNSIGNED NOT NULL
-            ) $o",
+            'CREATE TABLE uploads (
+                token TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            ) WITHOUT ROWID',
 
             // Recent tries at the cithiBox password, by address (hashed).
-            "CREATE TABLE IF NOT EXISTS login_fails (
-                client CHAR(16) CHARACTER SET ascii PRIMARY KEY,
-                n INT UNSIGNED NOT NULL,
-                t INT UNSIGNED NOT NULL,
-                KEY k_t (t)
-            ) $o",
+            'CREATE TABLE login_fails (
+                client TEXT PRIMARY KEY,
+                n INTEGER NOT NULL,
+                t INTEGER NOT NULL
+            ) WITHOUT ROWID',
 
             // Public keys only; the private halves never leave the owner's devices.
-            "CREATE TABLE IF NOT EXISTS passkeys (
-                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                cred_hash CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
-                cred TEXT CHARACTER SET ascii NOT NULL,
-                pubkey TEXT CHARACTER SET ascii NOT NULL,
-                origin VARCHAR(300) NOT NULL,
-                sign_count INT UNSIGNED NOT NULL DEFAULT 0,
-                name VARCHAR(190) NOT NULL,
-                created_at INT UNSIGNED NOT NULL,
-                used_at INT UNSIGNED NOT NULL DEFAULT 0
-            ) $o",
+            'CREATE TABLE passkeys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cred_hash TEXT NOT NULL UNIQUE,
+                cred TEXT NOT NULL,
+                pubkey TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                sign_count INTEGER NOT NULL DEFAULT 0,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                used_at INTEGER NOT NULL DEFAULT 0
+            )',
         ];
     }
 }

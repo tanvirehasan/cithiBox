@@ -29,21 +29,21 @@ final class Contacts
         $name = strcasecmp($p['n'], $p['e']) === 0 ? '' : mb_substr($p['n'], 0, 255);
         Db::exec(
             "INSERT INTO contacts (email,name,sent_count,recv_count,last_ts) VALUES (?,?,?,?,?)
-             ON DUPLICATE KEY UPDATE
-               name=IF(VALUES(name)<>'' AND (name='' OR VALUES(last_ts)>=last_ts), VALUES(name), name),
-               sent_count=sent_count+VALUES(sent_count), recv_count=recv_count+VALUES(recv_count), last_ts=GREATEST(last_ts,VALUES(last_ts))",
+             ON CONFLICT DO UPDATE SET
+               name=CASE WHEN excluded.name<>'' AND (name='' OR excluded.last_ts>=last_ts) THEN excluded.name ELSE name END,
+               sent_count=sent_count+excluded.sent_count, recv_count=recv_count+excluded.recv_count, last_ts=MAX(last_ts,excluded.last_ts)",
             [strtolower($p['e']), $name, (int) $sent, (int) !$sent, $ts]
         );
     }
 
     public static function suggest(string $q): array
     {
-        $like = '%' . addcslashes($q, '%_\\') . '%';
+        [$found, $args] = Db::contains($q, 'email', 'name');
         // People you write to outrank people who only write to you.
         return Db::all(
-            'SELECT name n, email e FROM contacts WHERE email LIKE ? OR name LIKE ?
-             ORDER BY (sent_count*5 + LEAST(recv_count,20)) DESC, last_ts DESC LIMIT 8',
-            [$like, $like]
+            "SELECT name n, email e FROM contacts WHERE $found
+             ORDER BY (sent_count*5 + MIN(recv_count,20)) DESC, last_ts DESC LIMIT 8",
+            $args
         );
     }
 
@@ -56,7 +56,7 @@ final class Contacts
     {
         $email = strtolower(trim($email));
         if (filter_var($email, FILTER_VALIDATE_EMAIL) && strlen($email) <= 190) {
-            Db::exec('INSERT INTO contacts (email,trust_images) VALUES (?,1) ON DUPLICATE KEY UPDATE trust_images=1', [$email]);
+            Db::exec('INSERT INTO contacts (email,trust_images) VALUES (?,1) ON CONFLICT DO UPDATE SET trust_images=1', [$email]);
         }
     }
 }

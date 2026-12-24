@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "611eea3e202c941ca5d450adac31eecd",
+    "content-hash": "871cd35ed2943461d08b99d3b7bc4b42",
     "packages": [
         {
             "name": "bytestream/horde-crypt-blowfish",
@@ -921,7 +921,7 @@
     "platform": {
         "php": ">=8.1",
         "ext-openssl": "*",
-        "ext-pdo_mysql": "*",
+        "ext-pdo_sqlite": "*",
         "ext-sodium": "*",
         "ext-mbstring": "*",
         "ext-iconv": "*",

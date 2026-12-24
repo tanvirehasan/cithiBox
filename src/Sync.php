@@ -7,7 +7,7 @@ use Horde_Imap_Client as H;
 use Horde_Imap_Client_Socket as Socket;
 
 /**
- * Mirrors mailbox headers into MySQL.
+ * Mirrors mailbox headers into the database.
  *
  * Each pass compares the server's UID list with ours, so it is safe to stop
  * anywhere and run again: new mail, deletions and flag changes made in any
@@ -35,8 +35,8 @@ final class Sync
     public static function account(array $acc, float $budget = 8.0, bool $force = false): array
     {
         $id = (int) $acc['id'];
-        $lock = config('db')['name'] . "_sync_$id";
-        if (!Db::val('SELECT GET_LOCK(?, 0)', [$lock])) {
+        $lock = "sync_$id";
+        if (!Db::lock($lock, 0)) {
             return ['done' => true, 'busy' => true, 'changed' => false, 'new' => []] + self::progress($id);
         }
         $start = microtime(true);
@@ -71,7 +71,7 @@ final class Sync
             Db::exec('UPDATE accounts SET sync_error=? WHERE id=?', [$e->key, $id]);
             throw $e;
         } finally {
-            Db::val('SELECT RELEASE_LOCK(?)', [$lock]);
+            Db::unlock($lock);
             self::close($imap);
         }
         return $out + self::progress($id);
@@ -95,7 +95,7 @@ final class Sync
     private static function ordered(int $accountId): array
     {
         return Db::all("SELECT * FROM folders WHERE account_id=? AND selectable=1
-            ORDER BY FIELD(COALESCE(role,'x'),'inbox','sent','drafts','x','archive','junk','trash'), name", [$accountId]);
+            ORDER BY CASE role WHEN 'inbox' THEN 1 WHEN 'sent' THEN 2 WHEN 'drafts' THEN 3 WHEN 'archive' THEN 5 WHEN 'junk' THEN 6 WHEN 'trash' THEN 7 ELSE 4 END, name", [$accountId]);
     }
 
     private static function statuses(Socket $imap, array $folders): array
@@ -157,7 +157,8 @@ final class Sync
             $keep[] = $hash = md5((string) $path);
             $changed = Db::exec(
                 'INSERT INTO folders (account_id,path,path_hash,name,delimiter,role,selectable) VALUES (?,?,?,?,?,?,?)
-                 ON DUPLICATE KEY UPDATE name=VALUES(name), delimiter=VALUES(delimiter), role=VALUES(role), selectable=VALUES(selectable)',
+                 ON CONFLICT DO UPDATE SET name=excluded.name, delimiter=excluded.delimiter, role=excluded.role, selectable=excluded.selectable
+                 WHERE (name, delimiter, role, selectable) IS NOT (excluded.name, excluded.delimiter, excluded.role, excluded.selectable)',
                 [$accountId, $path, $hash, $r['name'], $r['delimiter'], $r['role'], $r['selectable']]
             ) > 0 || $changed;
         }
@@ -481,7 +482,7 @@ final class Sync
                 $out = array_map(fn($t) => $t === $dup ? $tid : $t, $out);
             }
             foreach (array_diff($h, array_keys($known)) as $new) {
-                Db::exec('INSERT IGNORE INTO thread_refs (account_id, ref_hash, thread_id) VALUES (?,?,?)', [$accountId, $new, $tid]);
+                Db::exec('INSERT OR IGNORE INTO thread_refs (account_id, ref_hash, thread_id) VALUES (?,?,?)', [$accountId, $new, $tid]);
             }
             $out[$i] = $tid;
         }

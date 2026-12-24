@@ -1,5 +1,5 @@
 <?php
-// php tests/run.php   - uses its own database, which is dropped afterwards.
+// php tests/run.php   - works in its own temporary folder, which is removed afterwards.
 declare(strict_types=1);
 
 namespace CithiBox;
@@ -10,7 +10,6 @@ if (PHP_SAPI !== 'cli') {
 $tmp = sys_get_temp_dir() . '/cithibox_test_' . getmypid();
 mkdir($tmp);
 $cfg = require dirname(__DIR__) . (is_file(dirname(__DIR__) . '/config.php') ? '/config.php' : '/config.sample.php');
-$cfg['db']['name'] = 'cithibox_test_' . getmypid();
 file_put_contents("$tmp/config.php", '<?php return ' . var_export($cfg, true) . ';');
 define('CB_STORAGE', $tmp);
 define('CB_CONFIG', "$tmp/config.php");
@@ -24,12 +23,12 @@ ob_start();
 session_save_path("$tmp/sessions");
 session_start();
 
-register_shutdown_function(function () use ($tmp, $cfg) {
+register_shutdown_function(function () use ($tmp) {
     session_write_close(); // its file would stay locked and could not be removed
     if ((error_get_last()['type'] ?? 0) & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) {
         echo "\nstopped early:\n" . @file_get_contents("$tmp/logs/app.log");
     }
-    Db::pdo()->exec("DROP DATABASE IF EXISTS `{$cfg['db']['name']}`");
+    Db::close();
     $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($tmp, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($it as $f) {
         $f->isDir() ? rmdir($f->getPathname()) : unlink($f->getPathname());
@@ -520,15 +519,27 @@ check('outside it there is nothing to check', Api::probe(), null);
 $_SERVER['DOCUMENT_ROOT'] = $docRoot;
 check('the probe and the empty index pages exist', [str_starts_with((string) @file_get_contents("$tmp/probe.txt"), 'cithibox-probe'), array_map(fn($d) => is_file("$tmp$d/index.html"), ['', '/logs', '/uploads', '/sessions'])], [true, [true, true, true, true]]);
 
-echo "upgrade\n";Db::pdo()->exec('ALTER TABLE accounts DROP COLUMN auth');
-Db::pdo()->exec('DROP TABLE login_fails');
-Db::pdo()->exec('DROP TABLE passkeys');
-Settings::set('login_fails', ['n' => 3, 't' => time()]);
-Settings::set('schema_version', 1);
+echo "database\n";
 Schema::ensure();
-Schema::ensure();
-check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [4, 'password', 's3cret']);
-check('the old shared count of wrong passwords is gone', [Settings::get('login_fails'), (int) Db::val('SELECT COUNT(*) FROM login_fails')], [null, 0]);
+check('opening it again changes nothing', count(Accounts::all()) > 0, true);
+check('one file, with a name nobody can guess', [count(glob("$tmp/*.sqlite")), preg_match('~/mail-[0-9a-f]{24}\.sqlite$~', glob("$tmp/*.sqlite")[0])], [1, 1]);
+$rolledBack = $fails_with(fn() => Db::tx(function () {
+    Settings::set('half', 1);
+    throw new AppError('stop');
+}));
+check('a failed change leaves nothing behind', [$rolledBack, Settings::get('half')], ['stop', null]);
+$other = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg("define('CB_STORAGE', '" . str_replace('\\', '/', $tmp) . "'); define('CB_CONFIG', CB_STORAGE . '/config.php'); require '" . str_replace('\\', '/', dirname(__DIR__)) . "/src/bootstrap.php'; $code")));
+Db::lock('t', 0);
+Db::lock('t', 0);
+Db::unlock('t');
+$while = $other("echo (int) CithiBox\\Db::lock('t', 0);");
+Db::unlock('t');
+check('a lock keeps other requests out until it is let go', [$while, $other("echo (int) CithiBox\\Db::lock('t', 0);")], ['0', '1']);
+$has = function (string $text, string $part) {
+    [$cond, $args] = Db::contains($part, 't');
+    return Db::val("SELECT $cond FROM (SELECT ? t)", [...$args, $text]);
+};
+check('capitals do not matter in search, in any alphabet', [$has('Привет, Élodie', 'привет'), $has('привет', 'Привет'), $has('Élodie', 'éLODIE'), $has('INVOICE', 'invoice'), $has('100% sure', '0% s'), $has('100 sure', '0% s')], [1, 1, 1, 1, 1, 0]);
 
 echo "removing an account\n";
 Accounts::delete($A);

@@ -136,8 +136,8 @@ final class Microsoft
             return $t['access'];
         }
         // Renewing may replace the refresh token as well, so only one request at a time may do it.
-        $lock = config('db')['name'] . "_token_{$acc['id']}";
-        if (!Db::val('SELECT GET_LOCK(?, 30)', [$lock])) {
+        $lock = "token_{$acc['id']}";
+        if (!Db::lock($lock, 30)) {
             throw new AppError('busy', '', 503);
         }
         try {
@@ -149,7 +149,7 @@ final class Microsoft
             Db::update('accounts', (int) $acc['id'], ['password_enc' => Crypto::encrypt(self::pack($r + ['refresh_token' => $t['refresh']], $t['client'], $t['tenant']))]);
             return $r['access_token'];
         } finally {
-            Db::val('SELECT RELEASE_LOCK(?)', [$lock]);
+            Db::unlock($lock);
         }
     }
 

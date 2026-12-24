@@ -1,14 +1,6 @@
 <?php
-// Copy to config.php and edit. The defaults match a fresh XAMPP install.
+// Copy to config.php and edit. Mail and settings are kept in storage/, so there is no database to set up.
 return [
-    'db' => [
-        'host' => '127.0.0.1',
-        'port' => 3306,
-        'name' => 'cithibox',   // created automatically if the user is allowed to
-        'user' => 'root',
-        'pass' => '',
-    ],
-
     // Used for before:/after: searches and the log file.
     'timezone' => 'Asia/Dhaka',
 

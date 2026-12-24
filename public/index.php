@@ -12,7 +12,7 @@ try {
     http_response_code($e->status);
     header('Content-Type: text/html; charset=utf-8');
     exit('<!doctype html><meta charset="utf-8"><title>cithiBox</title><body style="font:16px/1.6 sans-serif;max-width:34rem;margin:12vh auto;padding:0 1rem">'
-        . '<h1 style="font-size:1.3rem">Cannot connect to the database</h1><p>cithiBox cannot reach MySQL. Start it in the XAMPP Control Panel and reload, or set the password in <code>config.php</code>.</p>');
+        . '<h1 style="font-size:1.3rem">cithiBox cannot open its mail store</h1><p>Check that the web server may write to the <code>storage</code> folder, that the disk is not full, and that the PHP extension <code>pdo_sqlite</code> is on. Then reload.</p>');
 }
 
 header('Content-Type: text/html; charset=utf-8');

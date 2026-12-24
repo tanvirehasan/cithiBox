@@ -81,7 +81,7 @@ final class Passkeys
                 'sign_count' => self::count($data), 'name' => $name !== '' ? $name : 'Passkey', 'created_at' => time(), 'used_at' => 0,
             ]);
         } catch (\PDOException $e) {
-            throw ($e->errorInfo[1] ?? 0) === 1062 ? new AppError('passkey_exists') : $e;
+            throw Db::isDuplicate($e) ? new AppError('passkey_exists') : $e;
         }
     }
 

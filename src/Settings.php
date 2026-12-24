@@ -22,7 +22,7 @@ final class Settings
 
     public static function set(string $key, mixed $value): void
     {
-        Db::exec('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [$key, json_encode($value, JSON_UNESCAPED_UNICODE)]);
+        Db::exec('INSERT INTO settings (k,v) VALUES (?,?) ON CONFLICT DO UPDATE SET v=excluded.v', [$key, json_encode($value, JSON_UNESCAPED_UNICODE)]);
     }
 
     public static function user(): array

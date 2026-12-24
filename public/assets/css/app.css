@@ -440,6 +440,7 @@ body:has(.gate){overflow:auto}
 .gate .tag-line{color:var(--soft);margin:-6px 0 8px}
 .gate h1{font-size:19px;font-weight:600}
 .gate .lnk{justify-self:center}
+.gate .cmd{display:block;padding:12px 14px;border-radius:10px;background:#1c211e;color:#e8f3eb;font:14px/1.4 ui-monospace,Consolas,monospace;user-select:all;overflow-wrap:anywhere}
 
 /* phones and small windows */
 @media (max-width:899px){

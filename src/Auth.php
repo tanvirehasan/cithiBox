@@ -71,68 +71,14 @@ final class Auth
     }
 
     /**
-     * On a public server anyone could reach the first screen before the owner
-     * does. There, choosing the password also takes a code that only someone
-     * with access to the server's files can read.
+     * Only bin/password.php calls this: the password is chosen on the server,
+     * so nobody can claim a fresh install from the web. Signs out every
+     * browser and lifts every lock-out.
      */
-    public static function needsSetupCode(): bool
+    public static function setPassword(#[\SensitiveParameter] string $password): void
     {
-        $local = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
-        // A proxy on the same machine makes every visitor look local, so a forwarded request never counts as local.
-        foreach (['HTTP_X_FORWARDED_FOR', 'HTTP_FORWARDED', 'HTTP_X_REAL_IP', 'HTTP_CF_CONNECTING_IP', 'HTTP_TRUE_CLIENT_IP'] as $h) {
-            if (!empty($_SERVER[$h])) {
-                $local = false;
-            }
-        }
-        return !$local && !self::isSetUp();
-    }
-
-    /** Called when the first screen is shown, so the code is waiting on disk by the time the owner looks for it. */
-    public static function prepareSetup(): void
-    {
-        if (self::needsSetupCode()) {
-            self::setupCode();
-        }
-    }
-
-    /** storage/setup-code.php, made on first use. A PHP file, so that a misconfigured server runs it instead of showing it. */
-    private static function setupCode(): string
-    {
-        $file = CB_STORAGE . '/setup-code.php';
-        if (!is_file($file)) {
-            $abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-            $code = '';
-            for ($i = 0; $i < 12; $i++) {
-                $code .= $abc[random_int(0, 31)];
-            }
-            $fh = @fopen($file, 'x');
-            if ($fh) {
-                fwrite($fh, "<?php\n// cithiBox setup code. Type it on the first screen, together with your new password.\n// This file is deleted once the password is set.\n//\n// SETUP CODE:  " . implode('-', str_split($code, 4)) . "\n\nreturn '$code';\n");
-                fclose($fh);
-                @chmod($file, 0600);
-            }
-            if (!is_file($file)) {
-                throw new AppError('server', 'storage is not writable', 500);
-            }
-        }
-        return (string) (require $file);
-    }
-
-    public static function setUp(#[\SensitiveParameter] string $password, #[\SensitiveParameter] string $code = ''): void
-    {
-        if (self::isSetUp()) {
-            throw new AppError('already_set_up', '', 403);
-        }
-        if (self::needsSetupCode()) {
-            self::attempt();
-            if (!hash_equals(self::setupCode(), strtoupper(preg_replace('/[^a-z0-9]/i', '', $code)))) {
-                throw new AppError('setup_code', '', 403);
-            }
-        }
         self::storePassword($password);
-        self::forgive();
-        @unlink(CB_STORAGE . '/setup-code.php');
-        self::grant();
+        Db::exec('DELETE FROM login_fails');
     }
 
     public static function login(#[\SensitiveParameter] string $password): void

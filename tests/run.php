@@ -394,20 +394,23 @@ $from = function (string $ip, array $headers = []) {
     }
     $_SERVER = ['REMOTE_ADDR' => $ip] + $headers + $_SERVER;
 };
-$codeFile = "$tmp/setup-code.php";
-$from('127.0.0.1');
-check('the same machine needs no setup code', Auth::needsSetupCode(), false);
-$from('127.0.0.1', ['HTTP_X_FORWARDED_FOR' => '203.0.113.9']);
-check('a proxy on the same machine does not count as local', Auth::needsSetupCode(), true);
 $from('203.0.113.9');
-Auth::prepareSetup();
-$code = (string) require $codeFile;
-check('a setup code waits on disk', (bool) preg_match('/^[A-HJ-NP-Z2-9]{12}$/', $code));
-check('the code file shows nothing when the server runs it', (function () use ($codeFile) { ob_start(); require $codeFile; return ob_get_clean(); })(), '');
-check('no code, no password', $fails_with(fn() => Auth::setUp('a long password')), 'setup_code');
-check('a wrong code is refused', $fails_with(fn() => Auth::setUp('a long password', 'AAAA-BBBB-CCCC')), 'setup_code');
-check('the right code, typed loosely', [$fails_with(fn() => Auth::setUp('a long password', strtolower(implode(' - ', str_split($code, 4))))), Auth::isSetUp(), is_file($codeFile), Auth::needsSetupCode()], [null, true, false, false]);
-
+check('no password until one is set on the server', [Auth::isSetUp(), $fails_with(fn() => Auth::login('a long password'))], [false, 'login_bad']);
+$cli = function (string $typed) use ($tmp): array {
+    $p = proc_open([PHP_BINARY, '-r', 'define("CB_STORAGE", $argv[1]); define("CB_CONFIG", $argv[1] . "/config.php"); require $argv[2];', $tmp, dirname(__DIR__) . '/bin/password.php'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    fwrite($pipes[0], $typed);
+    fclose($pipes[0]);
+    $o = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    return [proc_close($p), $o];
+};
+[$rc, $o] = $cli("a long password\nsomething else\n");
+check('the terminal refuses two different passwords', [$rc, str_contains($o, 'do not match'), Auth::isSetUp()], [1, true, false]);
+[$rc, $o] = $cli("short\nshort\n");
+check('and short ones', [$rc, str_contains($o, 'at least 8'), Auth::isSetUp()], [1, true, false]);
+[$rc, $o] = $cli("a long password\na long password\n");
+check('the terminal sets the password', [$rc, str_contains($o, 'Password set'), Auth::isSetUp()], [0, true, true], );
+check('and it works in the browser', $fails_with(fn() => Auth::login('a long password')), null);
+check('the web cannot set one', array_search('setup', (new \ReflectionClassConstant(Api::class, 'OPEN'))->getValue(), true), false);
 $tries = fn(string $pw, int $n) => array_values(array_unique(array_map(fn() => $fails_with(fn() => Auth::login($pw)), range(1, $n))));
 check('wrong passwords are refused one by one', $tries('wrong', 8), ['login_bad']);
 check('then that address is locked, even with the right password', [$fails_with(fn() => Auth::login('wrong')), $fails_with(fn() => Auth::login('a long password'))], ['login_locked', 'login_locked']);
@@ -423,6 +426,9 @@ $from('198.51.100.7');
 $tries('wrong', 3);
 Auth::login('a long password');
 check('signing in clears the count', $tries('wrong', 8), ['login_bad']);
+$tries('wrong', 9);
+[$rc] = $cli("a long password\na long password\n");
+check('a new password from the terminal lifts the lock', [$rc, $fails_with(fn() => Auth::login('a long password'))], [0, null]);
 check('stack traces do not quote passwords', ini_get('zend.exception_ignore_args'), '1');
 
 $docRoot = $_SERVER['DOCUMENT_ROOT'] ?? '';

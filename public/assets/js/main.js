@@ -15,21 +15,27 @@ const app = document.getElementById('app');
 /* ---------- signing in ---------- */
 
 function gate() {
-  const setup = S.setup;
-  const a = passwordInput({ autocomplete: setup ? 'new-password' : 'current-password', minlength: setup ? 8 : null, id: 'pw' });
-  const b = setup ? passwordInput({ autocomplete: 'new-password', id: 'pw2' }) : null;
-  const code = setup && S.setupCode ? h('input', { type: 'text', id: 'code', required: true, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', placeholder: 'XXXX-XXXX-XXXX' }) : null;
+  const top = [h('img', { src: 'assets/logo.svg', alt: '', width: 56, height: 56 }), h('p', { class: 'word' }, 'cithi', h('b', null, 'Box')), h('p', { class: 'tag-line' }, t('tagline'))];
+  document.title = 'cithiBox';
+  if (S.setup) {
+    // The password is chosen on the server (bin/password.php), so a fresh install cannot be claimed from the web.
+    app.replaceChildren(h('main', { class: 'gate' }, h('form', { onsubmit: (e) => { e.preventDefault(); location.reload(); } },
+      ...top, h('h1', null, t('setup_title')), h('p', null, t('setup_text')), h('code', { class: 'cmd' }, 'php bin/password.php'), h('p', { class: 'note' }, t('setup_after')),
+      h('button', { class: 'btn primary' }, t('reload')), langButton())));
+    checkExposure();
+    return;
+  }
+  const a = passwordInput({ autocomplete: 'current-password', id: 'pw' });
   const err = h('p', { class: 'formerr', role: 'alert', hidden: true });
-  const go1 = h('button', { class: 'btn primary' }, t(setup ? 'start' : 'login'));
+  const go1 = h('button', { class: 'btn primary' }, t('login'));
   const fail = (s) => { err.textContent = s; err.hidden = false; a.input.focus(); };
   app.replaceChildren(h('main', { class: 'gate' },
     h('form', {
       onsubmit: async (e) => {
         e.preventDefault();
-        if (b && a.input.value !== b.input.value) return fail(t('password_mismatch'));
         go1.disabled = true;
         try {
-          adopt(await post(setup ? 'setup' : 'login', { password: a.input.value, code: code?.value, lang: getLang() }));
+          adopt(await post('login', { password: a.input.value }));
           enter();
         } catch (x) {
           const key = `err_${x.key}`;
@@ -37,16 +43,10 @@ function gate() {
           go1.disabled = false;
         }
       },
-    },
-    h('img', { src: 'assets/logo.svg', alt: '', width: 56, height: 56 }), h('p', { class: 'word' }, 'cithi', h('b', null, 'Box')), h('p', { class: 'tag-line' }, t('tagline')),
-    h('h1', null, t(setup ? 'setup_title' : 'login_title')), setup && h('p', null, t('setup_text')),
-    code && h('label', { class: 'f' }, h('span', null, t('setup_code')), code, h('small', null, t('setup_code_d'))),
-    h('label', { class: 'f' }, h('span', null, t(setup ? 'password_new' : 'password')), a), b && h('label', { class: 'f' }, h('span', null, t('password_again')), b), err, go1, langButton())));
-  document.title = 'cithiBox';
-  (code || a.input).focus();
+    }, ...top, h('h1', null, t('login_title')), h('label', { class: 'f' }, h('span', null, t('password')), a), err, go1, langButton())));
+  a.input.focus();
   checkExposure();
 }
-
 /** If the server's private folder can be fetched from the web, say so where it cannot be missed. */
 async function checkExposure() {
   if (!S.probe || document.querySelector('.exposed')) return;

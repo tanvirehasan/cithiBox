@@ -1,6 +1,7 @@
 <?php
 // The whole app on made-up mail: nothing is fetched, nothing is sent.
 //   php -S 127.0.0.1:8099 -t public tests/demo.php
+// Sign in with the password demo1234.
 // Uses its own database (cithibox_demo) and a folder in the system temp directory.
 declare(strict_types=1);
 
@@ -62,5 +63,8 @@ if (!Db::val('SELECT COUNT(*) FROM accounts') && !Settings::get('password_hash')
     foreach (['tanvir@cithi.test' => '#0b57d0', 'info@cithi.test' => '#b06000'] as $e => $c) {
         Db::insert('accounts', ['email' => $e, 'name' => 'Tanvir', 'color' => $c, 'username' => $e, 'password_enc' => Crypto::encrypt('demo'), 'imap_host' => 'demo', 'smtp_host' => 'demo', 'signature' => 'Tanvir<br>cithiBox', 'created_at' => time()]);
     }
+}
+if (!Auth::isSetUp()) {
+    Auth::setPassword('demo1234');
 }
 require dirname(__DIR__) . '/public' . ($path === '/api.php' ? '/api.php' : '/index.php');

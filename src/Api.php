@@ -7,7 +7,7 @@ namespace CithiBox;
 final class Api
 {
     /** Actions that work before signing in. */
-    private const OPEN = ['boot', 'setup', 'login'];
+    private const OPEN = ['boot', 'login'];
     /** Everything else changes something and must be a POST with a CSRF token. */
     private const READS = ['boot', 'state', 'list', 'thread', 'bodies', 'contacts', 'att', 'upl', 'raw'];
     /** Safe to open inside the browser; anything else is downloaded. */
@@ -28,7 +28,7 @@ final class Api
                 throw new AppError('auth', '', 401);
             }
             $in = $_SERVER['REQUEST_METHOD'] === 'POST' ? (json_decode((string) file_get_contents('php://input'), true) ?: []) : $_GET;
-            if (!in_array($a, ['setup', 'login', 'logout', 'password', 'ms_start', 'ms_finish'], true)) {
+            if (!in_array($a, ['login', 'logout', 'password', 'ms_start', 'ms_finish'], true)) {
                 session_write_close(); // otherwise a long sync would block every other request
             }
             set_time_limit(180);
@@ -49,10 +49,6 @@ final class Api
         $id = (int) ($in['id'] ?? 0);
         switch ($a) {
             case 'boot':
-                return self::boot();
-            case 'setup':
-                Auth::setUp((string) ($in['password'] ?? ''), (string) ($in['code'] ?? ''));
-                Settings::saveUser($in);
                 return self::boot();
             case 'login':
                 Auth::login((string) ($in['password'] ?? ''));
@@ -138,8 +134,7 @@ final class Api
     {
         $ok = Auth::check();
         return [
-            'setup' => !Auth::isSetUp(),
-            'setup_code' => Auth::needsSetupCode(),
+            'setup' => !Auth::isSetUp(), // no password yet: the first screen says how to set one
             'probe' => self::probe(),
             'auth' => $ok,
             'csrf' => Auth::csrf(),

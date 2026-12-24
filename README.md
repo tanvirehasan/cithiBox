@@ -30,7 +30,10 @@ composer install --no-dev
 
 1. Put the folder in your web root (`htdocs` on XAMPP).
 2. If MySQL is not on `127.0.0.1` as `root` without a password, copy `config.sample.php` to `config.php` and edit it. The database is created on first use.
-3. Open `http://localhost/cithiBox/`, choose a password, and add your first mailbox.
+3. Choose a password, in the cithiBox folder: `php bin/password.php` (on XAMPP for Windows: `D:\xampp\php\php.exe bin\password.php`). There is no way to set it from the browser, so nobody can claim a fresh install.
+4. Open `http://localhost/cithiBox/`, sign in, and add your first mailbox.
+
+Forgot the password? Run `php bin/password.php` again. It also signs out every browser and lifts any lock-out after wrong guesses.
 
 If the servers are not found automatically, cPanel lists them under Email Accounts → **Connect Devices**.
 
@@ -76,7 +79,7 @@ cithiBox holds the keys to every mailbox you connect, so set it up with care.
 2. **Copy the code** with `git clone` over SSH, or upload a zip. Run `composer install --no-dev`, or upload the `vendor/` folder with the rest. Do not copy `config.php` or `storage/` from another machine.
 3. **Create a database and a user** (cPanel → MySQL Databases), give the user all privileges on it, and enter both in `config.php` (copied from `config.sample.php`). On shared hosting the database must exist before the first visit.
 4. **Turn on HTTPS and force it** (cPanel → SSL/TLS Status for AutoSSL, and Domains → Force HTTPS Redirect).
-5. **Open the site and choose a password right away.** When the browser is not on the server itself, the first screen also asks for a setup code. Find it in `storage/setup-code.php` with the file manager or SSH. The file is deleted once the password is set. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
+5. **Choose a password in the terminal**, in the cithiBox folder: `php bin/password.php`. Run it as the site's own user, which is what cPanel → Terminal and SSH as the cPanel user give you. Never as root: the files it creates would not be writable for the site. Then open the site and sign in. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
 6. **Fetch mail in the background** with a cron job every five minutes:
    `php /home/USER/cithiBox/bin/sync.php > /dev/null 2>&1`
    Use the PHP binary your host names for the command line, for example `/usr/local/bin/php` or `/opt/cpanel/ea-php82/root/usr/bin/php`.
@@ -116,7 +119,7 @@ php /path/to/cithiBox/bin/sync.php
 
 ```
 php tests/run.php                                 # backend tests, in their own database
-php -S 127.0.0.1:8099 -t public tests/demo.php    # the whole app on made-up mail
+php -S 127.0.0.1:8099 -t public tests/demo.php    # the whole app on made-up mail, password demo1234
 ```
 
 Neither one connects to a mail server. Both need MySQL.

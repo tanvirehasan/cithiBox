@@ -70,14 +70,59 @@ final class Auth
         }
     }
 
+    /** Tests set the setup key here instead of in config.php. */
+    public static ?string $key = null;
+
+    private const KEY_MIN = 10;
+
     /**
-     * Only bin/password.php calls this: the password is chosen on the server,
-     * so nobody can claim a fresh install from the web. Signs out every
-     * browser and lifts every lock-out.
+     * What the first screen offers. null: sign in as usual. key: choose the
+     * first password with the setup key. reset: choose a new one with a new
+     * key. none / short: no password yet, and no usable key in config.php.
+     */
+    public static function setupState(): ?string
+    {
+        $key = self::setupKey();
+        $usable = mb_strlen($key) >= self::KEY_MIN && !hash_equals((string) Settings::get('setup_key_used', ''), hash('sha256', $key));
+        if (self::isSetUp()) {
+            return $usable ? 'reset' : null;
+        }
+        return $usable ? 'key' : ($key === '' ? 'none' : 'short');
+    }
+
+    private static function setupKey(): string
+    {
+        return trim(self::$key ?? (string) config('setup_key', ''));
+    }
+
+    /**
+     * Choosing a password in the browser takes the setup key from config.php:
+     * only someone who can edit files on the server knows it, so nobody can
+     * claim a fresh install, or take over an old one, from the web.
+     */
+    public static function setUp(#[\SensitiveParameter] string $password, #[\SensitiveParameter] string $key): void
+    {
+        if (!in_array(self::setupState(), ['key', 'reset'], true)) {
+            throw new AppError('setup_closed', '', 403);
+        }
+        self::attempt();
+        if (!hash_equals(hash('sha256', self::setupKey()), hash('sha256', trim($key)))) {
+            throw new AppError('setup_key', '', 403);
+        }
+        self::setPassword($password);
+        self::grant();
+    }
+
+    /**
+     * Also what bin/password.php calls. Signs out every browser, lifts every
+     * lock-out, and retires the setup key now in config.php.
      */
     public static function setPassword(#[\SensitiveParameter] string $password): void
     {
         self::storePassword($password);
+        if (($key = self::setupKey()) !== '') {
+            Settings::set('setup_key_used', hash('sha256', $key));
+        }
         Db::exec('DELETE FROM login_fails');
     }
 

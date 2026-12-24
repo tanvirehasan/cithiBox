@@ -38,6 +38,9 @@ final class AppError extends \RuntimeException
 function config(?string $key = null, mixed $default = null): mixed
 {
     static $cfg = null;
+    if ($cfg === null && function_exists('opcache_invalidate')) {
+        @opcache_invalidate(CB_CONFIG); // hosts that never recheck cached files would miss an edited config.php (a new setup key)
+    }
     $cfg ??= require CB_CONFIG;
     return $key === null ? $cfg : ($cfg[$key] ?? $default);
 }

@@ -14,38 +14,46 @@ const app = document.getElementById('app');
 
 /* ---------- signing in ---------- */
 
-function gate() {
+function gate(signIn = false) {
   const top = [h('img', { src: 'assets/logo.svg', alt: '', width: 56, height: 56 }), h('p', { class: 'word' }, 'cithi', h('b', null, 'Box')), h('p', { class: 'tag-line' }, t('tagline'))];
+  const mode = signIn ? null : S.setup;
   document.title = 'cithiBox';
-  if (S.setup) {
-    // The password is chosen on the server (bin/password.php), so a fresh install cannot be claimed from the web.
-    app.replaceChildren(h('main', { class: 'gate' }, h('form', { onsubmit: (e) => { e.preventDefault(); location.reload(); } },
-      ...top, h('h1', null, t('setup_title')), h('p', null, t('setup_text')), h('code', { class: 'cmd' }, 'php bin/password.php'), h('p', { class: 'note' }, t('setup_after')),
-      h('button', { class: 'btn primary' }, t('reload')), langButton())));
-    checkExposure();
-    return;
+  const show = (...kids) => { app.replaceChildren(h('main', { class: 'gate' }, ...kids)); checkExposure(); };
+
+  // No password and no setup key: say where to write one.
+  if (mode === 'none' || mode === 'short') {
+    return show(h('form', { onsubmit: (e) => { e.preventDefault(); location.reload(); } },
+      ...top, h('h1', null, t('setup_title')), mode === 'short' && h('p', { class: 'formerr', role: 'alert' }, t('setup_short')),
+      h('p', null, t('setup_none')), h('code', { class: 'cmd' }, "'setup_key' => 'your own phrase',"), h('p', { class: 'note' }, t('setup_none_after')),
+      h('button', { class: 'btn primary' }, t('reload')), langButton()));
   }
-  const a = passwordInput({ autocomplete: 'current-password', id: 'pw' });
+
+  const key = mode ? passwordInput({ autocomplete: 'off', id: 'key' }) : null;
+  const a = passwordInput({ autocomplete: mode ? 'new-password' : 'current-password', minlength: mode ? 8 : null, id: 'pw' });
+  const b = mode ? passwordInput({ autocomplete: 'new-password', id: 'pw2' }) : null;
   const err = h('p', { class: 'formerr', role: 'alert', hidden: true });
-  const go1 = h('button', { class: 'btn primary' }, t('login'));
-  const fail = (s) => { err.textContent = s; err.hidden = false; a.input.focus(); };
-  app.replaceChildren(h('main', { class: 'gate' },
-    h('form', {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        go1.disabled = true;
-        try {
-          adopt(await post('login', { password: a.input.value }));
-          enter();
-        } catch (x) {
-          const key = `err_${x.key}`;
-          fail(t(key, { d: x.detail }) === key ? t('err_server') : t(key, { d: x.detail }));
-          go1.disabled = false;
-        }
-      },
-    }, ...top, h('h1', null, t('login_title')), h('label', { class: 'f' }, h('span', null, t('password')), a), err, go1, langButton())));
-  a.input.focus();
-  checkExposure();
+  const go1 = h('button', { class: 'btn primary' }, t(mode ? 'setup_save' : 'login'));
+  const fail = (s, el = a.input) => { err.textContent = s; err.hidden = false; el.focus(); };
+  show(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (b && a.input.value !== b.input.value) return fail(t('password_mismatch'));
+      go1.disabled = true;
+      try {
+        adopt(await post(mode ? 'setup' : 'login', mode ? { key: key.input.value, password: a.input.value } : { password: a.input.value }));
+        enter();
+      } catch (x) {
+        const k = `err_${x.key}`;
+        fail(t(k, { d: x.detail }) === k ? t('err_server') : t(k, { d: x.detail }), x.key === 'setup_key' ? key.input : a.input);
+        go1.disabled = false;
+      }
+    },
+  }, ...top,
+  h('h1', null, t(mode === 'reset' ? 'reset_title' : mode ? 'setup_title' : 'login_title')), mode && h('p', null, t(mode === 'reset' ? 'reset_text' : 'setup_text')),
+  key && h('label', { class: 'f' }, h('span', null, t('setup_key')), key),
+  h('label', { class: 'f' }, h('span', null, t(mode ? 'password_new' : 'password')), a), b && h('label', { class: 'f' }, h('span', null, t('password_again')), b),
+  err, go1, mode === 'reset' && h('button', { type: 'button', class: 'lnk', onclick: () => gate(true) }, t('sign_in_instead')), langButton()));
+  (key || a).input.focus();
 }
 /** If the server's private folder can be fetched from the web, say so where it cannot be missed. */
 async function checkExposure() {

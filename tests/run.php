@@ -395,7 +395,15 @@ $from = function (string $ip, array $headers = []) {
     $_SERVER = ['REMOTE_ADDR' => $ip] + $headers + $_SERVER;
 };
 $from('203.0.113.9');
-check('no password until one is set on the server', [Auth::isSetUp(), $fails_with(fn() => Auth::login('a long password'))], [false, 'login_bad']);
+check('no password and no setup key: nothing to choose', [Auth::isSetUp(), Auth::setupState(), $fails_with(fn() => Auth::setUp('a long password', ''))], [false, 'none', 'setup_closed']);
+Auth::$key = 'too short';
+check('a short setup key is pointed out', [Auth::setupState(), $fails_with(fn() => Auth::setUp('a long password', 'too short'))], ['short', 'setup_closed']);
+Auth::$key = '  my own setup phrase ';
+check('with a setup key the browser may choose', Auth::setupState(), 'key');
+check('a wrong setup key is refused', $fails_with(fn() => Auth::setUp('a long password', 'my own setup phrasE')), 'setup_key');
+check('a short password does not use up the key', [$fails_with(fn() => Auth::setUp('short', 'my own setup phrase')), Auth::setupState()], ['password_short', 'key']);
+Auth::$key = null;
+check('no password until one is set', [Auth::isSetUp(), $fails_with(fn() => Auth::login('a long password'))], [false, 'login_bad']);
 $cli = function (string $typed) use ($tmp): array {
     $p = proc_open([PHP_BINARY, '-r', 'define("CB_STORAGE", $argv[1]); define("CB_CONFIG", $argv[1] . "/config.php"); require $argv[2];', $tmp, dirname(__DIR__) . '/bin/password.php'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
     fwrite($pipes[0], $typed);
@@ -410,7 +418,20 @@ check('and short ones', [$rc, str_contains($o, 'at least 8'), Auth::isSetUp()], 
 [$rc, $o] = $cli("a long password\na long password\n");
 check('the terminal sets the password', [$rc, str_contains($o, 'Password set'), Auth::isSetUp()], [0, true, true], );
 check('and it works in the browser', $fails_with(fn() => Auth::login('a long password')), null);
-check('the web cannot set one', array_search('setup', (new \ReflectionClassConstant(Api::class, 'OPEN'))->getValue(), true), false);
+check('no setup key, no setup in the browser', [Auth::setupState(), $fails_with(fn() => Auth::setUp('another password', ''))], [null, 'setup_closed']);
+Auth::$key = 'a new phrase for a reset';
+check('a new setup key opens a reset', Auth::setupState(), 'reset');
+check('the reset needs that key', $fails_with(fn() => Auth::setUp('another password', 'a long password')), 'setup_key');
+check('with it, the password is replaced', [$fails_with(fn() => Auth::setUp('another password', 'a new phrase for a reset')), $fails_with(fn() => Auth::login('a long password')), $fails_with(fn() => Auth::login('another password'))], [null, 'login_bad', null]);
+check('and the key works only once', [Auth::setupState(), $fails_with(fn() => Auth::setUp('a third password', 'a new phrase for a reset'))], [null, 'setup_closed']);
+Auth::$key = 'the next phrase in config';
+$cfgFile = "$tmp/config.php";
+$plain = file_get_contents($cfgFile);
+file_put_contents($cfgFile, '<?php return ' . var_export(['setup_key' => 'the next phrase in config'] + $cfg, true) . ';');
+[$rc] = $cli("a long password\na long password\n");
+file_put_contents($cfgFile, $plain);
+check('setting it in the terminal retires the key in config.php too', [$rc, Auth::setupState(), $fails_with(fn() => Auth::login('a long password'))], [0, null, null]);
+Auth::$key = null;
 $tries = fn(string $pw, int $n) => array_values(array_unique(array_map(fn() => $fails_with(fn() => Auth::login($pw)), range(1, $n))));
 check('wrong passwords are refused one by one', $tries('wrong', 8), ['login_bad']);
 check('then that address is locked, even with the right password', [$fails_with(fn() => Auth::login('wrong')), $fails_with(fn() => Auth::login('a long password'))], ['login_locked', 'login_locked']);

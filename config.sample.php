@@ -21,4 +21,10 @@ return [
     // Writes raw IMAP traffic to storage/logs/imap.log. Contains mail content;
     // turn on only while chasing a problem.
     'imap_debug' => false,
+
+    // Lets you choose the cithiBox password in the browser. Write a phrase of your
+    // own here (10 characters or more), open cithiBox, and type it together with
+    // your new password. Each phrase works once: to reset a forgotten password,
+    // write a new one. Or run `php bin/password.php` in a terminal instead.
+    'setup_key' => '',
 ];

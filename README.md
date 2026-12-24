@@ -29,11 +29,12 @@ composer install --no-dev
 ```
 
 1. Put the folder in your web root (`htdocs` on XAMPP).
-2. If MySQL is not on `127.0.0.1` as `root` without a password, copy `config.sample.php` to `config.php` and edit it. The database is created on first use.
-3. Choose a password, in the cithiBox folder: `php bin/password.php` (on XAMPP for Windows: `D:\xampp\php\php.exe bin\password.php`). There is no way to set it from the browser, so nobody can claim a fresh install.
-4. Open `http://localhost/cithiBox/`, sign in, and add your first mailbox.
+2. Copy `config.sample.php` to `config.php`. Write a phrase of your own, 10 characters or more, as `setup_key`. Change the database settings if MySQL is not on `127.0.0.1` as `root` without a password. The database is created on first use.
+3. Open `http://localhost/cithiBox/`, type the setup key, choose your password, and add your first mailbox.
 
-Forgot the password? Run `php bin/password.php` again. It also signs out every browser and lifts any lock-out after wrong guesses.
+Only someone who can edit `config.php` knows the setup key, so nobody can claim a fresh install from the web. Each key works once.
+
+**Forgot the password?** Write a new setup key in `config.php` and open cithiBox: it offers a new password. In a terminal, `php bin/password.php` does the same (on XAMPP for Windows: `D:\xampp\php\php.exe bin\password.php`). Either way every browser is signed out, and any lock-out after wrong guesses is lifted.
 
 If the servers are not found automatically, cPanel lists them under Email Accounts → **Connect Devices**.
 
@@ -77,9 +78,9 @@ cithiBox holds the keys to every mailbox you connect, so set it up with care.
 
 1. **Give it its own subdomain**, such as `mail.example.com`, and point the subdomain's document root at the `public/` folder. Keep everything else outside the web root. On cPanel: Domains → Create A New Domain, untick "Share document root", and enter for example `/home/USER/cithiBox/public`.
 2. **Copy the code** with `git clone` over SSH, or upload a zip. Run `composer install --no-dev`, or upload the `vendor/` folder with the rest. Do not copy `config.php` or `storage/` from another machine.
-3. **Create a database and a user** (cPanel → MySQL Databases), give the user all privileges on it, and enter both in `config.php` (copied from `config.sample.php`). On shared hosting the database must exist before the first visit.
+3. **Create a database and a user** (cPanel → MySQL Databases), give the user all privileges on it, and enter both in `config.php` (copied from `config.sample.php`). On shared hosting the database must exist before the first visit. Write a setup key there too.
 4. **Turn on HTTPS and force it** (cPanel → SSL/TLS Status for AutoSSL, and Domains → Force HTTPS Redirect).
-5. **Choose a password in the terminal**, in the cithiBox folder: `php bin/password.php`. Run it as the site's own user, which is what cPanel → Terminal and SSH as the cPanel user give you. Never as root: the files it creates would not be writable for the site. Then open the site and sign in. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
+5. **Choose a password right away.** Open the site, type the setup key from `config.php`, and choose your password. Or run `php bin/password.php` in a terminal, as the site's own user (cPanel → Terminal, or SSH as the cPanel user), never as root: the files it creates would not be writable for the site. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
 6. **Fetch mail in the background** with a cron job every five minutes:
    `php /home/USER/cithiBox/bin/sync.php > /dev/null 2>&1`
    Use the PHP binary your host names for the command line, for example `/usr/local/bin/php` or `/opt/cpanel/ea-php82/root/usr/bin/php`.

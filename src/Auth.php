@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace CithiBox;
 
-/** One owner, one password. It guards every mailbox connected to this install. */
+/** One owner, one password, and passkeys as a quicker way in. It guards every mailbox connected to this install. */
 final class Auth
 {
     private const LIFETIME = 60 * 60 * 24 * 30;
@@ -115,7 +115,8 @@ final class Auth
 
     /**
      * Also what bin/password.php calls. Signs out every browser, lifts every
-     * lock-out, and retires the setup key now in config.php.
+     * lock-out, removes every passkey, and retires the setup key now in
+     * config.php: whoever recovers an install this way is alone in it.
      */
     public static function setPassword(#[\SensitiveParameter] string $password): void
     {
@@ -123,6 +124,7 @@ final class Auth
         if (($key = self::setupKey()) !== '') {
             Settings::set('setup_key_used', hash('sha256', $key));
         }
+        Passkeys::clear();
         Db::exec('DELETE FROM login_fails');
     }
 
@@ -133,6 +135,30 @@ final class Auth
             throw new AppError('login_bad', '', 401);
         }
         self::forgive();
+        self::grant();
+    }
+
+    public static function passkeyLogin(array $in): void
+    {
+        Passkeys::verify($in);
+        self::grant();
+    }
+
+    /** A passkey outlives the session that adds it, so an open window alone is not enough to make one. */
+    public static function confirm(#[\SensitiveParameter] string $password): void
+    {
+        self::attempt();
+        if (!password_verify($password, (string) Settings::get('password_hash', ''))) {
+            throw new AppError('login_bad');
+        }
+        self::forgive();
+    }
+
+    /** The device may be lost, so whatever it has open is signed out too. */
+    public static function removePasskey(int $id): void
+    {
+        Passkeys::delete($id);
+        self::signOutOthers();
         self::grant();
     }
 
@@ -187,7 +213,13 @@ final class Auth
             throw new AppError('password_short');
         }
         Settings::set('password_hash', password_hash($password, PASSWORD_DEFAULT));
-        Settings::set('auth_epoch', bin2hex(random_bytes(12))); // signs out every other session
+        self::signOutOthers();
+    }
+
+    /** Everyone, really: the caller lets this session back in with grant(). */
+    private static function signOutOthers(): void
+    {
+        Settings::set('auth_epoch', bin2hex(random_bytes(12)));
     }
 
     private static function grant(): void

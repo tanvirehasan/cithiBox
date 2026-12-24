@@ -34,7 +34,9 @@ composer install --no-dev
 
 Only someone who can edit `config.php` knows the setup key, so nobody can claim a fresh install from the web. Each key works once.
 
-**Forgot the password?** Write a new setup key in `config.php` and open cithiBox: it offers a new password. In a terminal, `php bin/password.php` does the same (on XAMPP for Windows: `D:\xampp\php\php.exe bin\password.php`). Either way every browser is signed out, and any lock-out after wrong guesses is lifted.
+**Forgot the password?** Write a new setup key in `config.php` and open cithiBox: it offers a new password. In a terminal, `php bin/password.php` does the same (on XAMPP for Windows: `D:\xampp\php\php.exe bin\password.php`). Either way every browser is signed out, every passkey is removed, and any lock-out after wrong guesses is lifted.
+
+**Passkeys:** under Settings → Security you can add a passkey and from then on open cithiBox with your fingerprint, face or device PIN. The password keeps working. A passkey belongs to the address it was made at, and browsers only allow them over HTTPS or on `localhost`, not at a bare IP address.
 
 If the servers are not found automatically, cPanel lists them under Email Accounts → **Connect Devices**.
 
@@ -131,6 +133,7 @@ Neither one connects to a mail server. Both need MySQL.
 | `src/Messages.php` | Lists, search, archive, delete, move |
 | `src/Body.php` | Message text and attachments |
 | `src/Mailer.php` | Drafts and sending |
+| `src/Auth.php`, `src/Passkeys.php` | Signing in to cithiBox |
 | `src/Accounts.php` | Accounts and server detection |
 | `src/Microsoft.php` | Signing in to Outlook.com and Microsoft 365 |
 | `public/assets/js/mailview.js` | Showing untrusted HTML mail safely |

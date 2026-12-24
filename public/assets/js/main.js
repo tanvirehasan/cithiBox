@@ -1,6 +1,6 @@
 import { S, adopt, post, parseRoute, href, go, listKey, whenSignedOut } from './state.js';
 import { t, getLang } from './i18n.js';
-import { h, icon, iconBtn, menu, closeMenu, toast, passwordInput } from './ui.js';
+import { h, icon, iconBtn, menu, closeMenu, toast, errText, passwordInput } from './ui.js';
 import { drawSidebar, toggleDrawer, closeDrawer } from './sidebar.js';
 import { loadList, drawList, moveCursor, cursorRow, toggleCursor, openCursor, chosen, neighbour } from './list.js';
 import { openThread, closeThread } from './thread.js';
@@ -8,6 +8,7 @@ import { act } from './actions.js';
 import { compose } from './compose.js';
 import { openSettings, langButton, signOut } from './settings.js';
 import { openAccountForm } from './accountform.js';
+import { canUsePasskeys, passkeySignIn } from './passkeys.js';
 import { startSync, stopSync } from './sync.js';
 
 const app = document.getElementById('app');
@@ -32,8 +33,26 @@ function gate(signIn = false) {
   const a = passwordInput({ autocomplete: mode ? 'new-password' : 'current-password', minlength: mode ? 8 : null, id: 'pw' });
   const b = mode ? passwordInput({ autocomplete: 'new-password', id: 'pw2' }) : null;
   const err = h('p', { class: 'formerr', role: 'alert', hidden: true });
-  const go1 = h('button', { class: 'btn primary' }, t(mode ? 'setup_save' : 'login'));
+  const quick = !mode && S.passkey && canUsePasskeys();
+  const go1 = h('button', { class: `btn ${quick ? '' : 'primary'}` }, t(mode ? 'setup_save' : 'login'));
   const fail = (s, el = a.input) => { err.textContent = s; err.hidden = false; el.focus(); };
+  const failed = (x, el) => {
+    if (!x.key) console.error(x);
+    fail(errText(x), el);
+  };
+  const pass = quick && h('button', {
+    type: 'button', class: 'btn primary', onclick: async () => {
+      pass.disabled = true;
+      err.hidden = true;
+      try {
+        await passkeySignIn();
+        enter();
+      } catch (x) {
+        pass.disabled = false;
+        failed(x, pass);
+      }
+    },
+  }, icon('passkey'), t('pk_sign_in'));
   show(h('form', {
     onsubmit: async (e) => {
       e.preventDefault();
@@ -43,17 +62,17 @@ function gate(signIn = false) {
         adopt(await post(mode ? 'setup' : 'login', mode ? { key: key.input.value, password: a.input.value } : { password: a.input.value }));
         enter();
       } catch (x) {
-        const k = `err_${x.key}`;
-        fail(t(k, { d: x.detail }) === k ? t('err_server') : t(k, { d: x.detail }), x.key === 'setup_key' ? key.input : a.input);
+        failed(x, x.key === 'setup_key' ? key.input : a.input);
         go1.disabled = false;
       }
     },
   }, ...top,
   h('h1', null, t(mode === 'reset' ? 'reset_title' : mode ? 'setup_title' : 'login_title')), mode && h('p', null, t(mode === 'reset' ? 'reset_text' : 'setup_text')),
+  pass && [pass, h('p', { class: 'or' }, t('pk_or'))],
   key && h('label', { class: 'f' }, h('span', null, t('setup_key')), key),
   h('label', { class: 'f' }, h('span', null, t(mode ? 'password_new' : 'password')), a), b && h('label', { class: 'f' }, h('span', null, t('password_again')), b),
   err, go1, mode === 'reset' && h('button', { type: 'button', class: 'lnk', onclick: () => gate(true) }, t('sign_in_instead')), langButton()));
-  (key || a).input.focus();
+  (pass || (key || a).input).focus();
 }
 /** If the server's private folder can be fetched from the web, say so where it cannot be missed. */
 async function checkExposure() {

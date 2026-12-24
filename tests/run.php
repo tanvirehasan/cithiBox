@@ -452,6 +452,66 @@ $tries('wrong', 9);
 check('a new password from the terminal lifts the lock', [$rc, $fails_with(fn() => Auth::login('a long password'))], [0, null]);
 check('stack traces do not quote passwords', ini_get('zend.exception_ignore_args'), '1');
 
+echo "passkeys\n";
+$u = fn(string $s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+$ec = ['private_key_type' => OPENSSL_KEYTYPE_EC, 'private_key_bits' => 2048, 'curve_name' => 'prime256v1'];
+$cnf = "$tmp/openssl.cnf"; // PHP on Windows makes no keys without one
+file_put_contents($cnf, "[req]\ndistinguished_name=dn\n[dn]\n");
+$pair = function (array $o) use ($cnf) {
+    $k = openssl_pkey_new($o + ['config' => $cnf]);
+    return [$k, base64_decode(preg_replace('~-----[^-]+-----|\s~', '', openssl_pkey_get_details($k)['key']))];
+};
+/** What a browser sends. $o bends one part of it. */
+$answer = function (string $type, string $challenge, array $key, string $id, array $o = []) use ($u) {
+    $o += ['origin' => 'https://mail.example.com', 'host' => 'mail.example.com', 'flags' => $type === 'create' ? 0x45 : 0x05, 'n' => 0, 'more' => []];
+    $client = json_encode(['type' => "webauthn.$type", 'challenge' => $challenge, 'origin' => $o['origin']] + $o['more'], JSON_UNESCAPED_SLASHES);
+    $data = hash('sha256', $o['host'], true) . chr($o['flags']) . pack('N', $o['n']) . ($type === 'create' ? str_repeat("\0", 16) . pack('n', strlen($id)) . $id . 'cose' : '');
+    openssl_sign($data . hash('sha256', $client, true), $sig, $key[0], OPENSSL_ALGO_SHA256);
+    return ['id' => $u($id), 'client' => $u($client), 'data' => $u($data), 'sig' => $u($sig), 'key' => $u($key[1]), 'alg' => openssl_pkey_get_details($key[0])['type'] === OPENSSL_KEYTYPE_EC ? -7 : -257, 'name' => ' My phone '];
+};
+$k1 = $pair($ec);
+$k2 = $pair($ec);
+$rsa = $pair(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+$weak = $pair(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 1024]);
+$add = fn(array $key, string $id, array $o = []) => $fails_with(fn() => Passkeys::add($answer('create', Passkeys::startAdd()['challenge'], $key, $id, $o)));
+$in = fn(array $key, string $id, array $o = [], array $swap = []) => $fails_with(fn() => Auth::passkeyLogin($swap + $answer('get', Passkeys::startLogin()['challenge'], $key, $id, $o)));
+check('adding one takes the password', [$fails_with(fn() => Auth::confirm('wrong')), $fails_with(fn() => Auth::confirm('a long password'))], ['login_bad', null]);
+check('none at first', [Passkeys::any(), $in($k1, 'cred-1')], [false, 'passkey_unknown']);
+check('refused: another host, no owner check, plain http, weak key, wrong key type', [
+    $add($k1, 'cred-1', ['host' => 'evil.example']), $add($k1, 'cred-1', ['flags' => 0x41]), $add($k1, 'cred-1', ['origin' => 'http://mail.example.com']), $add($weak, 'cred-1'),
+    $fails_with(fn() => Passkeys::add(['alg' => -257] + $answer('create', Passkeys::startAdd()['challenge'], $k1, 'cred-1'))),
+], array_fill(0, 5, 'passkey_bad'));
+check('a passkey is added', [$add($k1, 'cred-1'), array_column(Passkeys::all(), 'name'), Passkeys::all()[0]['host']], [null, ['My phone'], 'mail.example.com']);
+check('but not twice', $add($k1, 'cred-1'), 'passkey_exists');
+check('the browser is told which it has', Passkeys::startAdd()['known'], [$u('cred-1')]);
+$_SESSION['auth'] = null;
+check('it signs in', [$in($k1, 'cred-1'), Auth::check(), Passkeys::all()[0]['used'] > 0], [null, true, true]);
+check('RS256 works too', [$add($rsa, 'cred-r', ['origin' => 'http://localhost', 'host' => 'localhost']), $in($rsa, 'cred-r', ['origin' => 'http://localhost', 'host' => 'localhost'])], [null, null]);
+$_SESSION['auth'] = null;
+check('refused: another key, another host, no owner check, inside a frame, wrong kind', [
+    $in($k2, 'cred-1'), $in($k1, 'cred-1', ['host' => 'evil.example']), $in($k1, 'cred-1', ['flags' => 0x01]), $in($k1, 'cred-1', ['more' => ['crossOrigin' => true]]),
+    $fails_with(fn() => Auth::passkeyLogin($answer('create', Passkeys::startLogin()['challenge'], $k1, 'cred-1'))),
+], array_fill(0, 5, 'passkey_bad'));
+check('another port of the same host is another address', $in($k1, 'cred-1', ['origin' => 'https://mail.example.com:8443']), 'passkey_origin');
+check('refused: rubbish and missing parts', [$in($k1, 'cred-1', [], ['sig' => '']), $in($k1, 'cred-1', [], ['data' => ['x']]), $in($k1, 'cred-1', [], ['client' => '%%'])], array_fill(0, 3, 'passkey_bad'));
+$once = $answer('get', Passkeys::startLogin()['challenge'], $k1, 'cred-1');
+$first = $fails_with(fn() => Auth::passkeyLogin($once));
+$_SESSION['auth'] = null;
+$again = $fails_with(fn() => Auth::passkeyLogin($once));
+Passkeys::startLogin();
+check('an answer cannot be replayed', [$first, $again, $fails_with(fn() => Auth::passkeyLogin($once)), Auth::check()], [null, 'passkey_late', 'passkey_bad', false]);
+$c = Passkeys::startLogin()['challenge'];
+$_SESSION['passkey']['t'] -= 301;
+check('nor used late, nor for something else', [$fails_with(fn() => Auth::passkeyLogin($answer('get', $c, $k1, 'cred-1'))), $fails_with(fn() => Auth::passkeyLogin($answer('get', Passkeys::startAdd()['challenge'], $k1, 'cred-1')))], ['passkey_late', 'passkey_late']);
+check('a counting device must count up', [$in($k1, 'cred-1', ['n' => 5]), $in($k1, 'cred-1', ['n' => 5]), $in($k1, 'cred-1', ['n' => 0]), $in($k1, 'cred-1', ['n' => 6])], [null, 'passkey_bad', 'passkey_bad', null]);
+$epoch = Settings::get('auth_epoch');
+Auth::removePasskey(Passkeys::all()[0]['id']);
+check('a removed one is refused, other browsers are signed out, this one is not', [$in($k1, 'cred-1', ['n' => 7]), Settings::get('auth_epoch') !== $epoch, Auth::check()], ['passkey_unknown', true, true]);
+Auth::changePassword('a long password', 'a longer password');
+check('changing the password keeps passkeys', count(Passkeys::all()), 1);
+Auth::setPassword('a long password');
+check('a reset removes them', Passkeys::any(), false);
+
 $docRoot = $_SERVER['DOCUMENT_ROOT'] ?? '';
 $_SERVER['DOCUMENT_ROOT'] = dirname($tmp);
 check('storage inside the web root is checked from the browser', Api::probe(), '/' . rawurlencode(basename($tmp)) . '/probe.txt');
@@ -462,11 +522,12 @@ check('the probe and the empty index pages exist', [str_starts_with((string) @fi
 
 echo "upgrade\n";Db::pdo()->exec('ALTER TABLE accounts DROP COLUMN auth');
 Db::pdo()->exec('DROP TABLE login_fails');
+Db::pdo()->exec('DROP TABLE passkeys');
 Settings::set('login_fails', ['n' => 3, 't' => time()]);
 Settings::set('schema_version', 1);
 Schema::ensure();
 Schema::ensure();
-check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [3, 'password', 's3cret']);
+check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [4, 'password', 's3cret']);
 check('the old shared count of wrong passwords is gone', [Settings::get('login_fails'), (int) Db::val('SELECT COUNT(*) FROM login_fails')], [null, 0]);
 
 echo "removing an account\n";

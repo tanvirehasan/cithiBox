@@ -7,7 +7,7 @@ namespace CithiBox;
 final class Api
 {
     /** Actions that work before signing in. */
-    private const OPEN = ['boot', 'setup', 'login'];
+    private const OPEN = ['boot', 'setup', 'login', 'passkey_login_start', 'passkey_login'];
     /** Everything else changes something and must be a POST with a CSRF token. */
     private const READS = ['boot', 'state', 'list', 'thread', 'bodies', 'contacts', 'att', 'upl', 'raw'];
     /** Safe to open inside the browser; anything else is downloaded. */
@@ -28,7 +28,7 @@ final class Api
                 throw new AppError('auth', '', 401);
             }
             $in = $_SERVER['REQUEST_METHOD'] === 'POST' ? (json_decode((string) file_get_contents('php://input'), true) ?: []) : $_GET;
-            if (!in_array($a, ['setup', 'login', 'logout', 'password', 'ms_start', 'ms_finish'], true)) {
+            if (!in_array($a, ['setup', 'login', 'logout', 'password', 'passkey_login_start', 'passkey_login', 'passkey_add_start', 'passkey_add', 'passkey_delete', 'ms_start', 'ms_finish'], true)) {
                 session_write_close(); // otherwise a long sync would block every other request
             }
             set_time_limit(180);
@@ -61,6 +61,20 @@ final class Api
                 return ['ok' => true];
             case 'password':
                 Auth::changePassword((string) ($in['old'] ?? ''), (string) ($in['new'] ?? ''));
+                return self::boot();
+            case 'passkey_login_start':
+                return Passkeys::startLogin();
+            case 'passkey_login':
+                Auth::passkeyLogin($in);
+                return self::boot();
+            case 'passkey_add_start':
+                Auth::confirm((string) ($in['password'] ?? ''));
+                return Passkeys::startAdd();
+            case 'passkey_add':
+                Passkeys::add($in);
+                return self::boot();
+            case 'passkey_delete':
+                Auth::removePasskey($id);
                 return self::boot();
             case 'settings':
                 return ['settings' => Settings::saveUser($in)];
@@ -138,6 +152,8 @@ final class Api
         $ok = Auth::check();
         return [
             'setup' => Auth::setupState(), // what the first screen offers, see Auth::setupState()
+            'passkey' => Passkeys::any(), // offer it on the sign-in screen
+            'passkeys' => $ok ? Passkeys::all() : [],
             'probe' => self::probe(),
             'auth' => $ok,
             'csrf' => Auth::csrf(),

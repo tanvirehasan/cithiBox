@@ -5,7 +5,7 @@ namespace CithiBox;
 
 final class Schema
 {
-    private const VERSION = 3;
+    private const VERSION = 4;
 
     public static function ensure(): void
     {
@@ -177,6 +177,19 @@ final class Schema
                 n INT UNSIGNED NOT NULL,
                 t INT UNSIGNED NOT NULL,
                 KEY k_t (t)
+            ) $o",
+
+            // Public keys only; the private halves never leave the owner's devices.
+            "CREATE TABLE IF NOT EXISTS passkeys (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                cred_hash CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+                cred TEXT CHARACTER SET ascii NOT NULL,
+                pubkey TEXT CHARACTER SET ascii NOT NULL,
+                origin VARCHAR(300) NOT NULL,
+                sign_count INT UNSIGNED NOT NULL DEFAULT 0,
+                name VARCHAR(190) NOT NULL,
+                created_at INT UNSIGNED NOT NULL,
+                used_at INT UNSIGNED NOT NULL DEFAULT 0
             ) $o",
         ];
     }

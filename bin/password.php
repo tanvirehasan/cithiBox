@@ -1,7 +1,7 @@
 <?php
 // Sets the cithiBox password. It can only be done here, on the server:
 //   php bin/password.php
-// Run it again whenever you need a new one. That signs out every browser and lifts any lock-out.
+// Run it again whenever you need a new one. That signs out every browser, removes every passkey and lifts any lock-out.
 // Run it as the user the website runs as, never as root.
 declare(strict_types=1);
 
@@ -43,7 +43,7 @@ try {
         exit(1);
     }
     Auth::setPassword($a);
-    echo $first ? "Password set. Open cithiBox in the browser and sign in.\n" : "Password changed. Every browser has been signed out.\n";
+    echo $first ? "Password set. Open cithiBox in the browser and sign in.\n" : "Password changed. Every browser has been signed out and every passkey removed.\n";
 } catch (AppError $e) {
     fwrite(STDERR, match ($e->key) {
         'password_short' => 'Use at least 8 characters. Nothing was changed.',

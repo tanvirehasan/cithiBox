@@ -430,6 +430,12 @@ ol.steps li::before{counter-increment:step;content:counter(step);display:grid;pl
 .acclist b,.acclist small{display:block;overflow:hidden;text-overflow:ellipsis}
 .acclist small{color:var(--soft);font-size:13px}
 .acclist .bad{color:var(--red)}
+.passkeys{display:grid;gap:12px;justify-items:start;padding-bottom:22px;border-bottom:1px solid var(--line)}
+.passkeys .acclist{width:100%}
+.passkeys li>.i{color:var(--green)}
+.pkform{display:grid;gap:16px;padding:0 24px 24px}
+.pkform .formerr{margin:0}
+.pkform .btns{margin-top:4px}
 
 /* signing in */
 body:has(.gate){overflow:auto}
@@ -440,6 +446,8 @@ body:has(.gate){overflow:auto}
 .gate .tag-line{color:var(--soft);margin:-6px 0 8px}
 .gate h1{font-size:19px;font-weight:600}
 .gate .lnk{justify-self:center}
+.gate .or{display:flex;align-items:center;gap:12px;color:var(--soft);font-size:14px}
+.gate .or::before,.gate .or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .gate .cmd{display:block;padding:12px 14px;border-radius:10px;background:#1c211e;color:#e8f3eb;font:14px/1.4 ui-monospace,Consolas,monospace;user-select:all;overflow-wrap:anywhere}
 
 /* phones and small windows */

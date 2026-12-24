@@ -3,6 +3,7 @@ import { t, setLang, getLang } from './i18n.js';
 import { h, icon, iconBtn, modal, confirmBox, toast, toastError, errText, num, field, passwordInput } from './ui.js';
 import { refresh } from './actions.js';
 import { openAccountForm } from './accountform.js';
+import { passkeySection } from './passkeys.js';
 import { redraw } from './main.js';
 
 /* ---------- settings window ---------- */
@@ -66,7 +67,7 @@ function generalPane() {
   ];
 }
 
-function securityPane() {
+function securityPane(d, again) {
   const old = passwordInput({ autocomplete: 'current-password' });
   const a = passwordInput({ autocomplete: 'new-password', minlength: 8 });
   const b = passwordInput({ autocomplete: 'new-password', minlength: 8 });
@@ -82,7 +83,7 @@ function securityPane() {
     },
   }, h('h3', null, t('change_password')), field(t('password_old'), old), field(t('password_new'), a), field(t('password_again'), b),
   h('p', { class: 'note' }, t('change_password_note')), h('button', { class: 'btn primary' }, t('save')));
-  return [form, h('button', { type: 'button', class: 'btn', onclick: signOut }, icon('logout'), t('logout'))];
+  return [passkeySection(again), form, h('button', { type: 'button', class: 'btn', onclick: signOut }, icon('logout'), t('logout'))];
 }
 
 export async function signOut() {

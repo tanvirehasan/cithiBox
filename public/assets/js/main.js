@@ -18,6 +18,7 @@ function gate() {
   const setup = S.setup;
   const a = passwordInput({ autocomplete: setup ? 'new-password' : 'current-password', minlength: setup ? 8 : null, id: 'pw' });
   const b = setup ? passwordInput({ autocomplete: 'new-password', id: 'pw2' }) : null;
+  const code = setup && S.setupCode ? h('input', { type: 'text', id: 'code', required: true, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', placeholder: 'XXXX-XXXX-XXXX' }) : null;
   const err = h('p', { class: 'formerr', role: 'alert', hidden: true });
   const go1 = h('button', { class: 'btn primary' }, t(setup ? 'start' : 'login'));
   const fail = (s) => { err.textContent = s; err.hidden = false; a.input.focus(); };
@@ -28,7 +29,7 @@ function gate() {
         if (b && a.input.value !== b.input.value) return fail(t('password_mismatch'));
         go1.disabled = true;
         try {
-          adopt(await post(setup ? 'setup' : 'login', { password: a.input.value, lang: getLang() }));
+          adopt(await post(setup ? 'setup' : 'login', { password: a.input.value, code: code?.value, lang: getLang() }));
           enter();
         } catch (x) {
           const key = `err_${x.key}`;
@@ -39,11 +40,23 @@ function gate() {
     },
     h('img', { src: 'assets/logo.svg', alt: '', width: 56, height: 56 }), h('p', { class: 'word' }, 'cithi', h('b', null, 'Box')), h('p', { class: 'tag-line' }, t('tagline')),
     h('h1', null, t(setup ? 'setup_title' : 'login_title')), setup && h('p', null, t('setup_text')),
+    code && h('label', { class: 'f' }, h('span', null, t('setup_code')), code, h('small', null, t('setup_code_d'))),
     h('label', { class: 'f' }, h('span', null, t(setup ? 'password_new' : 'password')), a), b && h('label', { class: 'f' }, h('span', null, t('password_again')), b), err, go1, langButton())));
   document.title = 'cithiBox';
-  a.input.focus();
+  (code || a.input).focus();
+  checkExposure();
 }
 
+/** If the server's private folder can be fetched from the web, say so where it cannot be missed. */
+async function checkExposure() {
+  if (!S.probe || document.querySelector('.exposed')) return;
+  try {
+    const r = await fetch(S.probe, { cache: 'no-store', credentials: 'omit' });
+    if (r.ok && (await r.text()).startsWith('cithibox-probe')) document.body.prepend(h('div', { class: 'exposed', role: 'alert' }, icon('error'), h('span', null, t('exposed'))));
+  } catch {
+    // not reachable, as it should be
+  }
+}
 whenSignedOut(() => {
   if (!S.auth) return;
   stopSync();
@@ -137,6 +150,7 @@ function enter() {
   shell();
   route();
   startSync();
+  checkExposure();
   if (!S.accounts.length) openAccountForm();
 }
 

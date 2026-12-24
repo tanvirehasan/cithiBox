@@ -24,7 +24,7 @@ final class Crypto
         return base64_decode(require $file);
     }
 
-    public static function encrypt(string $plain): string
+    public static function encrypt(#[\SensitiveParameter] string $plain): string
     {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         return base64_encode($nonce . sodium_crypto_secretbox($plain, $nonce, self::key()));

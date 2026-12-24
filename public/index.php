@@ -6,6 +6,7 @@ namespace CithiBox;
 try {
     require_once dirname(__DIR__) . '/src/bootstrap.php';
     Auth::start();
+    Auth::prepareSetup();
     $boot = Api::boot();
     session_write_close();
 } catch (AppError $e) {

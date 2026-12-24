@@ -4,6 +4,8 @@ const boot = JSON.parse(document.getElementById('boot').textContent);
 
 export const S = {
   setup: boot.setup,
+  setupCode: boot.setup_code, // the first screen also asks for the code in storage/setup-code.php
+  probe: boot.probe,           // where storage/ would show on the web, if it can
   auth: boot.auth,
   csrf: boot.csrf,
   settings: boot.settings,
@@ -17,7 +19,7 @@ export const S = {
 };
 
 export function adopt(b) {
-  Object.assign(S, { setup: b.setup, auth: b.auth, csrf: b.csrf, settings: b.settings, accounts: b.accounts, ms: b.ms, maxMb: b.max_mb });
+  Object.assign(S, { setup: b.setup, setupCode: b.setup_code, probe: b.probe, auth: b.auth, csrf: b.csrf, settings: b.settings, accounts: b.accounts, ms: b.ms, maxMb: b.max_mb });
 }
 
 export const account = (id) => S.accounts.find((a) => a.id === +id);

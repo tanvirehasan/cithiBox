@@ -51,7 +51,7 @@ final class Api
             case 'boot':
                 return self::boot();
             case 'setup':
-                Auth::setUp((string) ($in['password'] ?? ''));
+                Auth::setUp((string) ($in['password'] ?? ''), (string) ($in['code'] ?? ''));
                 Settings::saveUser($in);
                 return self::boot();
             case 'login':
@@ -139,6 +139,8 @@ final class Api
         $ok = Auth::check();
         return [
             'setup' => !Auth::isSetUp(),
+            'setup_code' => Auth::needsSetupCode(),
+            'probe' => self::probe(),
             'auth' => $ok,
             'csrf' => Auth::csrf(),
             'settings' => $ok ? Settings::user() : ['lang' => Settings::user()['lang']],
@@ -146,6 +148,22 @@ final class Api
             'ms' => $ok ? Microsoft::app() : null,
             'max_mb' => (int) config('max_attachment_mb', 25),
         ];
+    }
+
+    /** If storage/ lies inside the web root, the address its probe file would have. The browser tries it, see main.js. */
+    public static function probe(): ?string
+    {
+        $root = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        $dir = realpath(CB_STORAGE);
+        if (!$root || !$dir) {
+            return null;
+        }
+        $root = rtrim(str_replace('\\', '/', $root), '/');
+        $dir = str_replace('\\', '/', $dir);
+        if (strncasecmp($dir, "$root/", strlen($root) + 1) !== 0) {
+            return null;
+        }
+        return implode('/', array_map('rawurlencode', explode('/', substr($dir, strlen($root))))) . '/probe.txt';
     }
 
     private static function json(array $data, int $status = 200): void

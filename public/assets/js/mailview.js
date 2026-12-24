@@ -7,7 +7,7 @@ import { h } from './ui.js';
 
 const BAN = ['script', 'iframe', 'frame', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'base', 'meta', 'link', 'audio', 'video', 'svg', 'math', 'dialog'];
 const REMOTE = /^\s*(https?:)?\/\//i;
-const OWN = /^(api\.php\?a=(upl&t=[0-9a-f]{32}|att&id=\d+&part=[\w.%]+)|data:image\/(png|jpe?g|gif|webp|bmp);)/i;
+const OWN = /^(api\.php\?a=(upl&t=[0-9a-f]{32}|att&id=\d+&part=[\w.%]+)$|data:image\/(png|jpe?g|gif|webp|bmp);)/i;
 
 const view = createDOMPurify(window);
 let found = 0; // remote pictures seen in the current message
@@ -29,13 +29,31 @@ view.addHook('afterSanitizeAttributes', (n) => {
   if (/url\(\s*["']?\s*(https?:)?\/\//i.test(n.getAttribute?.('style') || '')) found++;
 });
 
-/** For anything that will live in our own page: the compose box, signatures. No styles, no ids, no classes but our own. */
+/**
+ * For anything that will live in our own page: the compose box, signatures.
+ * Remote pictures are parked in data-cb-src and put back when the message is
+ * saved or sent (compose.js), because loading them here would tell the sender
+ * that their mail is being answered. Only plain formatting survives, so quoted
+ * mail cannot lay itself over the app or pose as part of it.
+ */
+const KEEP_CLASS = /^(gmail_[a-z_]+|cb-(sig|quote)|moz-[a-z-]+|yahoo_quoted|protonmail_quote)$/;
+const KEEP_STYLE = /^(color|background-color|font-(family|size|style|weight)|text-(align|indent|decoration(-[a-z]+)?)|line-height|letter-spacing|white-space|vertical-align|list-style-type|direction|width|max-width|height|(margin|padding|border)(-[a-z]+)*)$/;
 const strict = createDOMPurify(window);
 strict.addHook('afterSanitizeAttributes', (n) => {
-  n.removeAttribute?.('background');
+  if (n.nodeType !== 1) return;
+  n.removeAttribute('background');
+  if (n.hasAttribute('class')) {
+    const keep = [...n.classList].filter((c) => KEEP_CLASS.test(c));
+    if (keep.length) n.className = keep.join(' '); else n.removeAttribute('class');
+  }
+  if (n.hasAttribute('style')) {
+    for (const p of [...n.style]) if (!KEEP_STYLE.test(p) || /url\(/i.test(n.style.getPropertyValue(p))) n.style.removeProperty(p);
+    if (!n.style.length) n.removeAttribute('style');
+  }
   if (n.tagName === 'IMG') {
     const src = n.getAttribute('src') || '';
-    if (!OWN.test(src) && !/^https?:/i.test(src)) n.removeAttribute('src');
+    if (/^https?:\/\//i.test(src)) n.setAttribute('data-cb-src', src);
+    if (!OWN.test(src)) n.removeAttribute('src');
   }
 });
 export const cleanForEditor = (html) => strict.sanitize(html, { FORBID_TAGS: [...BAN, 'style', 'title'], FORBID_ATTR: ['id', 'name', 'srcset', 'contenteditable'], ALLOW_DATA_ATTR: false });
@@ -93,8 +111,9 @@ export function renderMail(html, { images = false, onmailto, onkey } = {}) {
   const css = [...root.querySelectorAll('style')].map((s) => { const c = s.textContent; s.remove(); if (/url\(\s*["']?\s*(https?:)?\/\//i.test(c)) found++; return c; }).join('\n');
   const remote = found;
   const me = location.origin;
+  const api = new URL('api.php', document.baseURI).href; // attachments and inline pictures: nothing else on our server
   const attrs = ['style', 'class', 'dir', 'bgcolor', 'background'].filter((a) => body.hasAttribute(a)).map((a) => ` ${a}="${body.getAttribute(a).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`).join('');
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${me} data:${images ? ' https: http:' : ''}; style-src 'unsafe-inline'; font-src ${me}">
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${api} data:${images ? ' https: http:' : ''}; style-src 'unsafe-inline'; font-src ${me}">
 <style>${FONT()}${BASE}</style><style>${css.replace(/<\//g, '<\\/')}</style></head><body${attrs}>${body.innerHTML}</body></html>`;
 
   const frame = h('iframe', { class: 'mail', title: t('body_label'), sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer', srcdoc: doc });

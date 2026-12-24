@@ -62,12 +62,31 @@ Microsoft does not let every mailbox send through other apps. If yours is refuse
 
 - **Your mail stays on the mail server.** cithiBox keeps a copy in MySQL. Deleting or moving a message here does the same on the server.
 - **Back up `storage/key.php`.** It encrypts the saved mailbox passwords. Without it you have to enter them again.
-- **Use HTTPS on anything other than localhost.**
-- `.htaccess` keeps `src/`, `storage/` and the rest out of reach. On nginx or another server, point the web root at `public/` instead.
+- **On the internet, follow [Putting it on a server](#putting-it-on-a-server)**: its own subdomain, the web root at `public/`, and HTTPS.
 - It is built for one owner, not for several users.
 - The project is young. It has been used with few real mail servers so far, so try it on a less important mailbox first.
 
 Errors are written to `storage/logs/app.log`.
+
+## Putting it on a server
+
+cithiBox holds the keys to every mailbox you connect, so set it up with care.
+
+1. **Give it its own subdomain**, such as `mail.example.com`, and point the subdomain's document root at the `public/` folder. Keep everything else outside the web root. On cPanel: Domains → Create A New Domain, untick "Share document root", and enter for example `/home/USER/cithiBox/public`.
+2. **Copy the code** with `git clone` over SSH, or upload a zip. Run `composer install --no-dev`, or upload the `vendor/` folder with the rest. Do not copy `config.php` or `storage/` from another machine.
+3. **Create a database and a user** (cPanel → MySQL Databases), give the user all privileges on it, and enter both in `config.php` (copied from `config.sample.php`). On shared hosting the database must exist before the first visit.
+4. **Turn on HTTPS and force it** (cPanel → SSL/TLS Status for AutoSSL, and Domains → Force HTTPS Redirect).
+5. **Open the site and choose a password right away.** When the browser is not on the server itself, the first screen also asks for a setup code. Find it in `storage/setup-code.php` with the file manager or SSH. The file is deleted once the password is set. If a red warning appears at the top of the page, the web server is showing `storage/` to anyone: fix the document root before you add a mailbox.
+6. **Fetch mail in the background** with a cron job every five minutes:
+   `php /home/USER/cithiBox/bin/sync.php > /dev/null 2>&1`
+   Use the PHP binary your host names for the command line, for example `/usr/local/bin/php` or `/opt/cpanel/ea-php82/root/usr/bin/php`.
+7. **Check that outgoing mail can leave.** Many hosts block PHP from opening ports 465 and 587 to other servers (WHM → Security Center → SMTP Restrictions, or a CSF firewall). Reading needs port 993 to the mail servers.
+8. **For Outlook**, add `https://mail.example.com/oauth.html` as a redirect URI in your app registration, under Mobile and desktop applications.
+9. **Back up** the database and `storage/key.php` together. One is useless without the other.
+
+Check afterwards that these addresses give an error and never a file: `/storage/key.php`, `/storage/sessions/`, `/config.php`, `/composer.json`, `/vendor/autoload.php`. With the document root at `public/` they do not exist at all. If you cannot change the document root and install cithiBox inside `public_html`, the `.htaccess` files must be honoured (Apache with `AllowOverride All`), or these files are exposed. cithiBox shows a red warning when it can tell.
+
+PHP needs `upload_max_filesize` and `post_max_size` above the attachment limit in `config.php` (25 MB by default).
 
 ## Search
 

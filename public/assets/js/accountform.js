@@ -177,7 +177,7 @@ export function openAccountForm(acc = null, after) {
     hush();
     const to = registering ? redirect : S.ms.redirect;
     if (new URL(to).origin !== location.origin) return fail({ key: 'ms_origin', detail: to.replace(/oauth\.html$/, '') });
-    const win = window.open('', 'cithibox-ms', 'popup,width=520,height=700'); // now, while the click still counts
+    const win = window.open('', `cithibox-ms-${Date.now()}`, 'popup,width=520,height=700'); // now, while the click still counts
     if (!win) return fail({ key: 'ms_popup' });
     try {
       if (registering) {

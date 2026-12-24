@@ -18,9 +18,15 @@ require_once dirname(__DIR__) . '/src/bootstrap.php';
 require __DIR__ . '/FakeImap.php';
 require __DIR__ . '/FakeGmail.php';
 require __DIR__ . '/fixtures.php';
+// The sign-in tests need a session, and PHP refuses to renew one once output has started,
+// so the report is held back and printed at the end.
+ob_start();
+session_save_path("$tmp/sessions");
+session_start();
 
 register_shutdown_function(function () use ($tmp, $cfg) {
-    if (error_get_last()) {
+    session_write_close(); // its file would stay locked and could not be removed
+    if ((error_get_last()['type'] ?? 0) & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) {
         echo "\nstopped early:\n" . @file_get_contents("$tmp/logs/app.log");
     }
     Db::pdo()->exec("DROP DATABASE IF EXISTS `{$cfg['db']['name']}`");
@@ -380,12 +386,61 @@ check('signing in again repairs it', [Accounts::get($O)['sync_error'], $fails_wi
 file_put_contents("$tmp/logs/app.log", '');
 Imap::$connector = fn($user) => $box;
 
-echo "upgrade\n";
-Db::pdo()->exec('ALTER TABLE accounts DROP COLUMN auth');
+echo "signing in\n";
+session_status() === PHP_SESSION_ACTIVE || session_start(); // the Microsoft sign-in above closes it, as it does on the server
+$from = function (string $ip, array $headers = []) {
+    foreach (['REMOTE_ADDR', 'HTTP_X_FORWARDED_FOR', 'HTTP_FORWARDED', 'HTTP_X_REAL_IP', 'HTTP_CF_CONNECTING_IP', 'HTTP_TRUE_CLIENT_IP'] as $k) {
+        unset($_SERVER[$k]);
+    }
+    $_SERVER = ['REMOTE_ADDR' => $ip] + $headers + $_SERVER;
+};
+$codeFile = "$tmp/setup-code.php";
+$from('127.0.0.1');
+check('the same machine needs no setup code', Auth::needsSetupCode(), false);
+$from('127.0.0.1', ['HTTP_X_FORWARDED_FOR' => '203.0.113.9']);
+check('a proxy on the same machine does not count as local', Auth::needsSetupCode(), true);
+$from('203.0.113.9');
+Auth::prepareSetup();
+$code = (string) require $codeFile;
+check('a setup code waits on disk', (bool) preg_match('/^[A-HJ-NP-Z2-9]{12}$/', $code));
+check('the code file shows nothing when the server runs it', (function () use ($codeFile) { ob_start(); require $codeFile; return ob_get_clean(); })(), '');
+check('no code, no password', $fails_with(fn() => Auth::setUp('a long password')), 'setup_code');
+check('a wrong code is refused', $fails_with(fn() => Auth::setUp('a long password', 'AAAA-BBBB-CCCC')), 'setup_code');
+check('the right code, typed loosely', [$fails_with(fn() => Auth::setUp('a long password', strtolower(implode(' - ', str_split($code, 4))))), Auth::isSetUp(), is_file($codeFile), Auth::needsSetupCode()], [null, true, false, false]);
+
+$tries = fn(string $pw, int $n) => array_values(array_unique(array_map(fn() => $fails_with(fn() => Auth::login($pw)), range(1, $n))));
+check('wrong passwords are refused one by one', $tries('wrong', 8), ['login_bad']);
+check('then that address is locked, even with the right password', [$fails_with(fn() => Auth::login('wrong')), $fails_with(fn() => Auth::login('a long password'))], ['login_locked', 'login_locked']);
+$from('198.51.100.7');
+check('but nobody else is', $fails_with(fn() => Auth::login('a long password')), null);
+$from('2001:db8:1:2::5');
+$tries('wrong', 8);
+$from('2001:db8:1:2::99');
+check('one IPv6 network counts as one address', $fails_with(fn() => Auth::login('a long password')), 'login_locked');
+$from('2001:db8:1:3::5');
+check('the next network is separate', $fails_with(fn() => Auth::login('a long password')), null);
+$from('198.51.100.7');
+$tries('wrong', 3);
+Auth::login('a long password');
+check('signing in clears the count', $tries('wrong', 8), ['login_bad']);
+check('stack traces do not quote passwords', ini_get('zend.exception_ignore_args'), '1');
+
+$docRoot = $_SERVER['DOCUMENT_ROOT'] ?? '';
+$_SERVER['DOCUMENT_ROOT'] = dirname($tmp);
+check('storage inside the web root is checked from the browser', Api::probe(), '/' . rawurlencode(basename($tmp)) . '/probe.txt');
+$_SERVER['DOCUMENT_ROOT'] = __DIR__;
+check('outside it there is nothing to check', Api::probe(), null);
+$_SERVER['DOCUMENT_ROOT'] = $docRoot;
+check('the probe and the empty index pages exist', [str_starts_with((string) @file_get_contents("$tmp/probe.txt"), 'cithibox-probe'), array_map(fn($d) => is_file("$tmp$d/index.html"), ['', '/logs', '/uploads', '/sessions'])], [true, [true, true, true, true]]);
+
+echo "upgrade\n";Db::pdo()->exec('ALTER TABLE accounts DROP COLUMN auth');
+Db::pdo()->exec('DROP TABLE login_fails');
+Settings::set('login_fails', ['n' => 3, 't' => time()]);
 Settings::set('schema_version', 1);
 Schema::ensure();
 Schema::ensure();
-check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [2, 'password', 's3cret']);
+check('accounts from before Outlook keep their password', [(int) Settings::get('schema_version'), Accounts::get($A)['auth'], Crypto::decrypt(Accounts::get($A)['password_enc'])], [3, 'password', 's3cret']);
+check('the old shared count of wrong passwords is gone', [Settings::get('login_fails'), (int) Db::val('SELECT COUNT(*) FROM login_fails')], [null, 0]);
 
 echo "removing an account\n";
 Accounts::delete($A);

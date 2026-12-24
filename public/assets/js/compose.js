@@ -350,7 +350,12 @@ class Composer {
   /* ---------- saving and sending ---------- */
 
   data() {
-    const body = this.editor.cloneNode(true);
+    // Copied into an inert document: a picture whose address is set in the live page would be fetched at once.
+    const body = document.implementation.createHTMLDocument('').importNode(this.editor, true);
+    for (const i of body.querySelectorAll('img[data-cb-src]')) {
+      i.setAttribute('src', i.getAttribute('data-cb-src'));
+      i.removeAttribute('data-cb-src');
+    }
     return {
       account: +this.from.value,
       to: this.to.people, cc: this.cc.people, bcc: this.bcc.people,

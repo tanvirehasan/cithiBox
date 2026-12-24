@@ -5,7 +5,7 @@ namespace CithiBox;
 
 final class Schema
 {
-    private const VERSION = 2;
+    private const VERSION = 3;
 
     public static function ensure(): void
     {
@@ -22,6 +22,9 @@ final class Schema
         }
         if ($v === 1) {
             self::addColumn("ALTER TABLE accounts ADD COLUMN auth VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT 'password' AFTER username");
+        }
+        if ($v > 0) {
+            Db::exec("DELETE FROM settings WHERE k='login_fails'"); // the old count was shared by everybody
         }
         Settings::set('schema_version', self::VERSION);
     }
@@ -166,6 +169,14 @@ final class Schema
                 mime VARCHAR(190) NOT NULL,
                 size INT UNSIGNED NOT NULL,
                 created_at INT UNSIGNED NOT NULL
+            ) $o",
+
+            // Recent tries at the cithiBox password, by address (hashed).
+            "CREATE TABLE IF NOT EXISTS login_fails (
+                client CHAR(16) CHARACTER SET ascii PRIMARY KEY,
+                n INT UNSIGNED NOT NULL,
+                t INT UNSIGNED NOT NULL,
+                KEY k_t (t)
             ) $o",
         ];
     }

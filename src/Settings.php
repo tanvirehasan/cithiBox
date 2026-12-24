@@ -27,7 +27,7 @@ final class Settings
 
     public static function user(): array
     {
-        return array_merge(self::USER_DEFAULTS, self::get('user', []));
+        return array_merge(self::USER_DEFAULTS, ['notify' => Auth::desktop()], self::get('user', []));
     }
 
     public static function saveUser(array $in): array

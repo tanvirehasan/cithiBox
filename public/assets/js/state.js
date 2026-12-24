@@ -8,6 +8,7 @@ export const S = {
   passkeys: boot.passkeys,
   probe: boot.probe,           // where storage/ would show on the web, if it can
   auth: boot.auth,
+  desktop: boot.desktop,       // inside the desktop app: no password, no signing out
   csrf: boot.csrf,
   settings: boot.settings,
   accounts: boot.accounts,

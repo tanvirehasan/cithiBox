@@ -63,6 +63,21 @@ No client secret is needed. For Outlook.com and Hotmail, first turn on **Let dev
 
 Microsoft does not let every mailbox send through other apps. If yours is refused, the account is added for reading only. Work and school accounts may also need their administrator's approval.
 
+## Desktop app for Windows
+
+The same cithiBox in a window of its own, with PHP inside: no XAMPP, no web server, no password. Whoever is signed in to Windows is the owner. It keeps checking mail from the tray, can start with Windows, and shows a notice for new mail. Everything is stored in `%APPDATA%\cithiBox`, apart from any web install.
+
+To build it you need Windows, [Node.js](https://nodejs.org/) 22 or newer and Composer:
+
+```
+cd desktop
+npm install
+npm start          # try it
+npm run dist       # makes dist/cithiBox-Setup-x.y.z.exe
+```
+
+The build downloads Electron, PHP (checked against a known checksum) and the certificate list from curl.se. The installer is not signed, so Windows SmartScreen warns about an unknown publisher. The app does not update itself.
+
 ## Before you rely on it
 
 - **Your mail stays on the mail server.** cithiBox keeps a copy in `storage/`, in one SQLite file. Deleting or moving a message here does the same on the server.
@@ -133,6 +148,7 @@ Neither one connects to a mail server.
 | `src/Body.php` | Message text and attachments |
 | `src/Mailer.php` | Drafts and sending |
 | `src/Auth.php`, `src/Passkeys.php` | Signing in to cithiBox |
+| `desktop/` | The Windows app: window, tray and its local PHP server |
 | `src/Accounts.php` | Accounts and server detection |
 | `src/Microsoft.php` | Signing in to Outlook.com and Microsoft 365 |
 | `public/assets/js/mailview.js` | Showing untrusted HTML mail safely |

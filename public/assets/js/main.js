@@ -104,7 +104,7 @@ function shell() {
       iconBtn('menu', t('menu'), toggleDrawer, { class: 'burger' }),
       h('a', { class: 'brand', href: '#/all/inbox' }, h('img', { src: 'assets/logo.svg', alt: '', width: 30, height: 30 }), h('span', null, 'cithi', h('b', null, 'Box'))),
       find,
-      h('div', { class: 'right' }, iconBtn('settings', t('settings'), () => openSettings(S.accounts.length ? 'general' : 'accounts')), iconBtn('logout', t('logout'), signOut))),
+      h('div', { class: 'right' }, iconBtn('settings', t('settings'), () => openSettings(S.accounts.length ? 'general' : 'accounts')), !S.desktop && iconBtn('logout', t('logout'), signOut))),
     h('aside', { class: 'side' }),
     h('div', { class: 'scrim', onclick: closeDrawer }),
     h('main', { class: 'card' }, h('section', { class: 'listview' }), h('section', { class: 'threadview', hidden: true })),

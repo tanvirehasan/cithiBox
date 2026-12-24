@@ -13,7 +13,7 @@ export function openSettings(tab = 'accounts') {
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
   const d = modal(t('settings'), h('div', { class: 'settings' }, tabs, body), { cls: 'wide' });
   const show = (name) => {
-    tabs.replaceChildren(...['accounts', 'general', 'security'].map((n) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(n === name), onclick: () => show(n) }, t(`tab_${n}`))));
+    tabs.replaceChildren(...['accounts', 'general', !S.desktop && 'security'].filter(Boolean).map((n) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(n === name), onclick: () => show(n) }, t(`tab_${n}`))));
     body.replaceChildren(...{ accounts: accountsPane, general: generalPane, security: securityPane }[name](d, () => show(name)));
   };
   show(tab);

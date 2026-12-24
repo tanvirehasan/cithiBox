@@ -56,7 +56,7 @@ function announce(list) {
   if (!S.settings.notify || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
   for (const m of list.slice(0, 3)) {
     const n = new Notification(m.from || t('new_mail'), { body: m.subject || t('no_subject'), icon: 'assets/logo.svg', tag: `cb-${m.thread}` });
-    n.onclick = () => { window.focus(); location.hash = '#/all/inbox'; n.close(); };
+    n.onclick = () => { window.cithiboxApp?.show(); window.focus(); location.hash = '#/all/inbox'; n.close(); };
   }
 }
 

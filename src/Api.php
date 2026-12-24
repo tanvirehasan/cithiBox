@@ -156,6 +156,7 @@ final class Api
             'passkeys' => $ok ? Passkeys::all() : [],
             'probe' => self::probe(),
             'auth' => $ok,
+            'desktop' => Auth::desktop(),
             'csrf' => Auth::csrf(),
             'settings' => $ok ? Settings::user() : ['lang' => Settings::user()['lang']],
             'accounts' => $ok ? Messages::state() : [],

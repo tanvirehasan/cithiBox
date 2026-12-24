@@ -53,8 +53,17 @@ final class Auth
         return Settings::get('password_hash') !== null;
     }
 
+    /** The desktop app (desktop/router.php) has let in nobody but its own window. */
+    public static function desktop(): bool
+    {
+        return defined('CB_DESKTOP');
+    }
+
     public static function check(): bool
     {
+        if (self::desktop()) {
+            return true;
+        }
         return ($_SESSION['auth'] ?? null) !== null && $_SESSION['auth'] === Settings::get('auth_epoch');
     }
 
@@ -82,6 +91,9 @@ final class Auth
      */
     public static function setupState(): ?string
     {
+        if (self::desktop()) {
+            return null;
+        }
         $key = self::setupKey();
         $usable = mb_strlen($key) >= self::KEY_MIN && !hash_equals((string) Settings::get('setup_key_used', ''), hash('sha256', $key));
         if (self::isSetUp()) {
